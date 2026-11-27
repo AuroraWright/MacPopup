@@ -97,7 +97,7 @@ public final class PPOCRManga: @unchecked Sendable {
         if characters.last == "" { characters.removeLast() }
         let loaded = Models(
             detection: try load("PPOCRMangaDetection", on: OCRCompute.units(.cpuAndGPU)),
-            recognition: try load("PPOCRMangaRecognition", on: .cpuOnly),
+            recognition: try load("PPOCRMangaRecognition", on: OCRCompute.lineUnits()),
             characters: [""] + characters + [" "]
         )
         for (model, name, height, width) in [

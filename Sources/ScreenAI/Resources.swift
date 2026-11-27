@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 
 /// The files of an unpacked models archive (made by scripts/convert-screenai.py): the original's config, label map
@@ -6,8 +7,8 @@ import Foundation
 /// "layout/".
 struct Resources {
     let root: URL
-    /// The Core ML models run on the CPU only, not on the GPU (see CoreMLModel).
-    var cpuOnly = false
+    /// Where the Core ML models run: the GPU, or the CPU only (see CoreMLModel).
+    var units = MLComputeUnits.cpuAndGPU
 
     func url(_ relativePath: String) -> URL { root.appendingPathComponent(relativePath) }
 

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreML
 import Foundation
 import ImageIO
 import LiveText
@@ -20,6 +21,13 @@ import OCREngines
     if let index = arguments.firstIndex(of: "--cpu") {
         OCRCompute.cpuOnly = true
         arguments.remove(at: index)
+    }
+    for (option, set) in [("--units", { OCRCompute.unitsOverride = $0 }), ("--line-units", { OCRCompute.lineUnitsOverride = $0 })]
+        as [(String, (MLComputeUnits) -> Void)] {
+        guard let index = arguments.firstIndex(of: option) else { continue }
+        guard index + 1 < arguments.count, let units = OCRCompute.units(named: arguments[index + 1]) else { usage() }
+        set(units)
+        arguments.removeSubrange(index...index + 1)
     }
     let asCaptures = arguments.contains("--capture")
     arguments.removeAll { $0 == "--capture" }

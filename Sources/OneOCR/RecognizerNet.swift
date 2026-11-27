@@ -270,7 +270,7 @@ final class CharNet: @unchecked Sendable {
     let classes: Int
 
     init(files: ModelFiles, name: String) throws {
-        cnn = try files.model("Character_\(name)", units: .cpuOnly)
+        cnn = try files.model("Character_\(name)", units: files.lineUnits)
         let manifest = try files.json("tail/\(name).json")
         guard let blob = try? Data(contentsOf: files.url("tail/\(name).bin")) else { throw OneOCRError("tail/\(name).bin missing") }
         func entry(_ d: Any?, _ size: Int) throws -> (Int, Int) {

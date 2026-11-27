@@ -144,8 +144,8 @@ final class TextAnalyzer: @unchecked Sendable {
         guard let a = (cfg["aux_mlt_cls_model"] as? [[String: Any]])?.first,
               let ll = (cfg["line_layout_cls_model"] as? [[String: Any]])?.first,
               let em = cfg["enums_map"] as? [String: [[String: Any]]] else { throw OneOCRError("config.json is invalid") }
-        aux = try files.model("AuxMltCls", units: .cpuOnly)
-        lineLayout = try files.model("LineLayout_\(ll["name"] as? String ?? "CJK")", units: .cpuOnly)
+        aux = try files.model("AuxMltCls", units: files.lineUnits)
+        lineLayout = try files.model("LineLayout_\(ll["name"] as? String ?? "CJK")", units: files.lineUnits)
         func num(_ d: [String: Any], _ k: String) -> Double {
             if let n = d[k] as? NSNumber { return n.doubleValue }
             if let s = d[k] as? String, let v = Double(s) { return v }

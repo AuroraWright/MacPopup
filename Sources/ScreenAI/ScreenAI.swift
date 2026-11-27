@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreML
 import Foundation
 import OCRLineCache
 
@@ -58,9 +59,10 @@ public final class ScreenAIEngine: @unchecked Sendable {
     /// One OCR call at a time.
     private let lock = NSLock()
 
-    /// Loads the models from an unpacked models archive. They run on the GPU, or on the CPU with `cpuOnly`.
-    public init(modelsDirectory: URL, cpuOnly: Bool = false) throws {
-        resources = Resources(root: modelsDirectory, cpuOnly: cpuOnly)
+    /// Loads the models from an unpacked models archive. They run on the GPU, or where `units` says (the CPU with
+    /// `.cpuOnly`).
+    public init(modelsDirectory: URL, units: MLComputeUnits = .cpuAndGPU) throws {
+        resources = Resources(root: modelsDirectory, units: units)
         detector = try TextDetector(resources: resources)
         recognizer = try LineRecognizer(resources: resources)
     }

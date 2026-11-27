@@ -98,8 +98,8 @@ public final class MeikiOCR: @unchecked Sendable {
         // with the same results.
         let loaded = Models(
             detection: try load("MeikiDetection", on: OCRCompute.units(.all)),
-            horizontal: try load("MeikiRecognition", on: .cpuOnly),
-            vertical: try load("MeikiVerticalRecognition", on: .cpuOnly)
+            horizontal: try load("MeikiRecognition", on: OCRCompute.lineUnits()),
+            vertical: try load("MeikiVerticalRecognition", on: OCRCompute.lineUnits())
         )
         for (model, height, width) in [
             (loaded.detection, Self.detectionSize.height, Self.detectionSize.width),

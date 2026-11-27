@@ -1,4 +1,5 @@
-// ocr-cli read <engine> <list> <pictures folder> <output folder> [--limit count] [--cpu] [--language code] [--capture]:
+// ocr-cli read <engine> <list> <pictures folder> <output folder> [--limit count] [--cpu] [--units u] [--line-units u]
+//   [--language code] [--capture]:
 // reads each picture in <list> (paths relative to <pictures folder>, one per line) with one of the app's OCR engines
 // (liveText, screenAI, oneOCR, meikiocr, ppocrManga, midaVOCR6) and writes what it read, before OCR mode's layout, to
 // <output folder>/<engine>/<path>.json: the app's read-N-areaK.json format, [{"text", "box": [x, y, width, height],
@@ -7,6 +8,10 @@
 // MACPOPUP_MODELS_DIRECTORY (or Application Support's), the others' from MACPOPUP_BUNDLED_MODELS_DIRECTORY (e.g. an
 // app's Contents/Resources/Models). For the test corpus (test-corpus/tools).
 //   --cpu runs the Core ML models on the CPU only (OCRCompute.cpuOnly, as the app's crash guard does).
+//   --units runs the models that usually run on the GPU (the detectors, Screen AI's recognizers) on gpu, ane, cpu or
+//   all instead, and --line-units the line recognizers that usually run on the CPU, for comparing their speed and
+//   energy (OCRCompute.unitsOverride, lineUnitsOverride). Live Text has no models of its own. The models are all in
+//   32-bit floats, which the Neural Engine can't run: with ane, Core ML runs them on the CPU (evals/power/plan).
 //   --language gives Screen AI OCR mode's language (an ISO code of Yomitan's), as the app does: it then only uses the
 //   script recognizers that language needs (OCRLanguage.screenAIRecognizers). Without it, all of them.
 //   --capture reads copies of the pictures laid out as the app's captures are (BGRA in sRGB), which the engines take
@@ -29,7 +34,8 @@ DevelopmentEnvironment.enabled = true
 
 func usage() -> Never {
     FileHandle.standardError.write(Data("""
-    usage: ocr-cli read liveText|screenAI|oneOCR|meikiocr|ppocrManga|midaVOCR6 <list> <pictures folder> <output folder> [--limit count] [--cpu] [--language code] [--capture]
+    usage: ocr-cli read liveText|screenAI|oneOCR|meikiocr|ppocrManga|midaVOCR6 <list> <pictures folder> <output folder> [--limit count] [--cpu]
+                        [--units gpu|ane|cpu|all] [--line-units gpu|ane|cpu|all] [--language code] [--capture]
            ocr-cli screenai-stages <models dir> <out dir> <image>...
            ocr-cli oneocr crt <function> <in> <out>
            ocr-cli oneocr detect <models> <out.json> <image.bgr>...

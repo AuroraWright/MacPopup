@@ -47,17 +47,17 @@ public final class OneOCREngine: @unchecked Sendable {
     /// On iOS the detector runs on the CPU: on the GPU its first prediction grew the app past its memory limit (3.3 GB
     /// on an iPhone 15 Pro Max, iOS 27.2), where the Mac stays under 0.5 GB.
     #if os(iOS)
-    static let detectorUnits = MLComputeUnits.cpuOnly
+    public static let detectorUnits = MLComputeUnits.cpuOnly
     #else
-    static let detectorUnits = MLComputeUnits.cpuAndGPU
+    public static let detectorUnits = MLComputeUnits.cpuAndGPU
     #endif
 
-    /// Loads the models from an unpacked models archive. The detector runs on the Mac's GPU, or on the CPU with
-    /// `cpuOnly`; the other models always run on the CPU.
-    public init(modelsDirectory: URL, cpuOnly: Bool = false) throws {
-        let files = ModelFiles(root: modelsDirectory)
+    /// Loads the models from an unpacked models archive. The detector runs on the Mac's GPU, or where `units` says;
+    /// the other models on the CPU, or where `lineUnits` says.
+    public init(modelsDirectory: URL, units: MLComputeUnits = detectorUnits, lineUnits: MLComputeUnits = .cpuOnly) throws {
+        let files = ModelFiles(root: modelsDirectory, lineUnits: lineUnits)
         let cfg = try files.json("config.json")
-        detector = try TextDetector(model: files.model("Detector", units: cpuOnly ? .cpuOnly : Self.detectorUnits),
+        detector = try TextDetector(model: files.model("Detector", units: units),
                                     quantization: files.json("detector.json"),
                                     config: (cfg["det_model"] as? [[String: Any]])?.first)
         analyzer = try TextAnalyzer(files: files, config: cfg)

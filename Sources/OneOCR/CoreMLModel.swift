@@ -91,6 +91,8 @@ func floats(_ a: MLMultiArray) -> (shape: [Int], data: [Float]) {
 /// weights under "tail/", the confidence and rejection models under "scores/".
 struct ModelFiles {
     let root: URL
+    /// Where the line models run (the character recognizers, AuxMltCls and LineLayout).
+    var lineUnits = MLComputeUnits.cpuOnly
 
     func url(_ relativePath: String) -> URL { root.appendingPathComponent(relativePath) }
 

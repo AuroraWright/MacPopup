@@ -115,9 +115,9 @@ public final class MidaVOCR6: @unchecked Sendable {
         // The recognizers run on the CPU, several lines at once.
         let loaded = Models(
             detection: try load("MidaDetection", on: OCRCompute.units(.cpuAndGPU)),
-            horizontal: Recognizer(model: try load("VOCR6Recognition", on: .cpuOnly),
+            horizontal: Recognizer(model: try load("VOCR6Recognition", on: OCRCompute.lineUnits()),
                                    head: try Head(horizontal, weights: directory.appendingPathComponent("VOCR6Head.bin"))),
-            vertical: Recognizer(model: try load("VOCR6VerticalRecognition", on: .cpuOnly),
+            vertical: Recognizer(model: try load("VOCR6VerticalRecognition", on: OCRCompute.lineUnits()),
                                  head: try Head(vertical, weights: directory.appendingPathComponent("VOCR6VerticalHead.bin")))
         )
         for (model, name, shape) in [(loaded.detection, "images", [1, 3, 544, 960]), (loaded.horizontal.model, "grey", [1, 1, 32, 256]),
