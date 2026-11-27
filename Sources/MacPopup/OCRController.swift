@@ -1026,10 +1026,16 @@ final class OCRController {
 
     // MARK: Reading the window
 
+    /// A wait while there's nothing to check, which may end up to half its time late, so that the system can wake for it
+    /// along with other work (waiting for input, it woke MacPopup 12 times a second instead of 21).
+    private static func idleSleep(_ milliseconds: Int) async {
+        await OCRClock.sleep(for: .milliseconds(milliseconds), tolerance: .milliseconds(milliseconds / 2))
+    }
+
     private func runLoop() async {
         while !Task.isCancelled {
             guard isEnabled, !isPicking, hasSource, bounds != nil, isWindowAvailable else {
-                await OCRClock.sleep(for: .milliseconds(200))
+                await Self.idleSleep(200)
                 continue
             }
             checkInput()
@@ -1041,7 +1047,7 @@ final class OCRController {
                     waitingForInput = true
                     log("waiting for input\(pendingCue.map { " (\($0) pending)" } ?? "")")
                 }
-                await OCRClock.sleep(for: .milliseconds(50))
+                await Self.idleSleep(50)
                 continue
             }
             waitingForInput = false
@@ -1053,7 +1059,7 @@ final class OCRController {
             let watchesDialogue = isWatchingDialogue
             let watchesOthers = areas.count > 1 && isWatching
             if !watchesDialogue && !watchesOthers {
-                await OCRClock.sleep(for: .milliseconds(50))
+                await Self.idleSleep(50)
                 continue
             }
             let pollUntil = OCRClock.now.addingTimeInterval(checkSoon ? 0 : number("ocrPollInterval", 500) / 1000)

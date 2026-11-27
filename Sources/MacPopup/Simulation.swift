@@ -11,11 +11,11 @@ import WebKit
 enum OCRClock {
     static var now: Date { Simulation.shared?.now ?? Date() }
 
-    @MainActor static func sleep(for duration: Duration) async {
+    @MainActor static func sleep(for duration: Duration, tolerance: Duration? = nil) async {
         if let simulation = Simulation.shared {
             await simulation.sleep(for: duration)
         } else {
-            try? await Task.sleep(for: duration)
+            try? await Task.sleep(for: duration, tolerance: tolerance)
         }
     }
 }
