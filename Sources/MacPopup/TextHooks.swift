@@ -28,6 +28,12 @@ final class TextHooks: ObservableObject {
             var state: String
             var message: String?
             var vm: String?
+            /// No prlctl: the user opens the helper in Windows (from Save Windows Helper's zip).
+            var manual: Bool?
+            /// It was quit in Windows, so it won't connect again by itself.
+            var quit: Bool?
+            /// In manual mode, the helper in Windows is from another hooks package.
+            var outdated: Bool?
         }
 
         struct Program: Decodable, Identifiable {
@@ -253,6 +259,8 @@ final class TextHooks: ObservableObject {
         let process = Process()
         process.executableURL = Self.helper
         process.arguments = ["--package", Self.packageDirectory.path, "--data", Self.dataDirectory.path] + (vm.map { ["--vm", $0] } ?? [])
+            // Opened by hand in Windows (Settings → Text Hooks, or MACPOPUP_HOOKS_MANUAL=1 in test runs).
+            + (SettingsStore.shared.dictionary["hooksManualSetup"] as? Bool == true || DevelopmentEnvironment["MACPOPUP_HOOKS_MANUAL"] == "1" ? ["--manual"] : [])
         process.environment = ["MACPOPUP_HOOKS_TOKEN": token]
         // The helper ends when this closes (also when MacPopup quits).
         let input = Pipe()
@@ -373,12 +381,48 @@ final class TextHooks: ObservableObject {
               let state = try? JSONDecoder().decode(State.self, from: data) else { return }
         let before = self.state
         self.state = state
-        if before?.game?.state != state.game?.state || before?.setup.state != state.setup.state {
+        // What the menu bar's status line shows.
+        let summary = { (state: State?) in
+            [state?.setup.state, state?.setup.message, state?.game?.state, state?.game?.name, state?.game?.message]
+        }
+        if summary(before) != summary(state) {
             DebugLog.note("hooks: setup \(state.setup.state)\(state.setup.message.map { " (\($0))" } ?? ""), "
                 + (state.game.map { "\($0.name) \($0.state)\($0.message.map { " (\($0))" } ?? "")" } ?? "no game"))
             onChange()
         }
         stopIfIdle()
+    }
+
+    /// Saves the Windows helper as a zip to open by hand in Windows (Parallels Standard): the package's Windows folder,
+    /// with this Mac's addresses and the VM's token.
+    func exportWindowsHelper(to archive: URL) async throws {
+        guard manifest != nil else { throw Failure("Import the hooks package first.") }
+        if let problem = Self.verify(Self.helper) { throw Failure(problem) }
+        try? FileManager.default.createDirectory(at: Self.dataDirectory, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = Self.helper
+        process.arguments = ["--package", Self.packageDirectory.path, "--data", Self.dataDirectory.path, "--export", archive.path]
+        process.environment = [:]
+        let errors = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errors
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            process.terminationHandler = { process in
+                if process.terminationStatus == 0 {
+                    continuation.resume()
+                } else {
+                    let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                        .replacingOccurrences(of: "macpopup-hooks: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    continuation.resume(throwing: Failure("Couldn’t save the Windows helper" + (message.isEmpty ? "." : ": \(message)")))
+                }
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+        DebugLog.note("hooks: Windows helper saved")
     }
 
     func send(_ command: [String: Any]) {

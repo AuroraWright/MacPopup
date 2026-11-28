@@ -355,4 +355,8 @@ export const defaultSettings = {
 	// subtitle track (iina-plugin/main.js status messages, which the page passes on); floatingWindowAudio is paused
 	// meanwhile.
 	iinaTranscribe: true,
+
+	// Text hooks (TextHooks.swift): the Windows helper is opened by hand in Windows (from Save Windows Helper's zip)
+	// instead of shared and started through Parallels' prlctl, as without Parallels Desktop Pro or Business.
+	hooksManualSetup: false,
 };

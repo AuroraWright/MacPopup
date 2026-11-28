@@ -20,6 +20,7 @@ struct SettingsActions {
     var clearTranscripts: () -> Void
     var importHooks: () -> Void
     var removeHooks: () -> Void
+    var saveWindowsHelper: () -> Void
 }
 
 /// Settings' sidebar: the sections, and Import, Export and Reset All at its foot. In the window's split view (see
@@ -491,6 +492,12 @@ private struct FieldRow: View {
             } label: {
                 FieldLabel(field: field)
             }
+        case .hooksWindowsHelper:
+            LabeledContent {
+                HooksWindowsHelperControl(save: actions.saveWindowsHelper)
+            } label: {
+                FieldLabel(field: field)
+            }
         case .ankiField:
             AnkiFieldPicker(name: value as? String ?? "", settings: model.values) { model.set(field.key, $0) } label: {
                 FieldLabel(field: field)
@@ -825,6 +832,16 @@ private struct HooksPackageControl: View {
             Button("Import…", action: importPackage).disabled(hooks.busy)
             Button("Remove", action: remove).disabled(hooks.busy || hooks.manifest == nil)
         }
+    }
+}
+
+/// A button to save the Windows helper, once the hooks package is imported.
+private struct HooksWindowsHelperControl: View {
+    let save: () -> Void
+    @ObservedObject private var hooks = TextHooks.shared
+
+    var body: some View {
+        Button("Save Windows Helper…", action: save).disabled(hooks.busy || hooks.manifest == nil)
     }
 }
 

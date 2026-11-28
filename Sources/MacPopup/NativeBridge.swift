@@ -297,6 +297,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             case "stop":
                 hooks.isPanelOpen = false
                 hooks.stop()
+            case "export":
+                // Beside the data folder (the run folder).
+                try await hooks.exportWindowsHelper(to: TextHooks.dataDirectory.deletingLastPathComponent().appendingPathComponent("export.zip"))
             default:
                 break
             }
@@ -304,6 +307,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             var reply: [String: Any] = ["running": hooks.isRunning]
             reply["problem"] = hooks.problem ?? NSNull()
             reply["setup"] = state?.setup.state ?? NSNull()
+            reply["manual"] = state?.setup.manual ?? NSNull()
+            reply["quit"] = state?.setup.quit ?? NSNull()
+            reply["outdated"] = state?.setup.outdated ?? NSNull()
             reply["game"] = state?.game?.state ?? NSNull()
             reply["programs"] = state?.programs.map(\.name) ?? []
             let threads: [[String: Any]] = state?.threads.map { ["key": $0.key, "order": $0.order ?? -1] } ?? []

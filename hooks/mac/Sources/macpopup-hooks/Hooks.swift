@@ -2,7 +2,10 @@
 //
 // The state, {"hooks": {…}}:
 //   "protocol": 1
-//   "setup": {"state": "starting" | "waiting" | "connected" | "failed", "message", "vm"}   Windows' helper
+//   "setup": {"state": "starting" | "waiting" | "connected" | "failed", "message", "vm", "manual", "quit"}   Windows'
+//            helper: vm is the Parallels VM (null in manual mode, when the user opens the helper in Windows), quit
+//            whether it was quit there (from its icon), so that it won't connect again by itself, outdated whether the
+//            helper connected in manual mode is of another build than the package's (to save and open again)
 //   "programs": [{"pid", "name", "path", "arch", "titles", "remembered"}, …]   Windows' processes, when listed: arch
 //               is x86, x64 or arm64 ("" when unknown), titles those of their visible windows, remembered whether
 //               the game was hooked before (games.json)
@@ -43,6 +46,7 @@ final class Hooks {
             guard let self else { return }
             self.setup = setup
             if setup == .connected { vm.send(["cmd": "processes"]) }
+            if setup == .quit { self.luna?.windowsQuit() }
             changed()
         }
         vm.onEvent = { [weak self] in self?.event($0) }
@@ -121,13 +125,17 @@ final class Hooks {
 
     func state() -> [String: Any] {
         var state: [String: Any] = ["protocol": Self.protocolVersion, "programs": programs]
-        var setup: [String: Any] = ["vm": vm.vm ?? NSNull()]
+        var setup: [String: Any] = ["vm": vm.vm ?? NSNull(), "manual": vm.vm == nil, "quit": self.setup == .quit]
+        setup["outdated"] = vm.vm == nil && vm.runningBuild.map { $0 != vm.build } == true
         switch self.setup {
         case .starting:
             setup["state"] = "starting"
         case .waiting(let message):
             setup["state"] = "waiting"
             setup["message"] = message
+        case .quit:
+            setup["state"] = "waiting"
+            setup["message"] = "MacPopupHooks was quit in Windows"
         case .connected:
             setup["state"] = "connected"
         case .failed(let message):

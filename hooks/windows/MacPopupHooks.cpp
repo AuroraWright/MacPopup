@@ -772,8 +772,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (startedByHand && !readConfig(addresses, port))
     {
         MessageBoxW(nullptr, L"MacPopupHooks.json is missing beside MacPopupHooks.exe.\n\n"
-                             L"Use the MacPopupHooks folder MacPopup gives (its shared folder, or the zip it exports): "
-                             L"the file tells this helper where MacPopup is.",
+                             L"Use the MacPopupHooks folder from the zip that MacPopup saves (Settings \u2192 Text Hooks \u2192 "
+                             L"Save Windows Helper\u2026), extracted: the file tells this helper where MacPopup is.",
                     L"MacPopup hooks", MB_ICONWARNING);
         return 2;
     }

@@ -3,13 +3,18 @@
 // Windows (see VM.swift and Luna.swift), and serves their lines over a WebSocket on 127.0.0.1, like the IINA plugin,
 // with its own {"hooks": …} state and commands (see Server.swift and Hooks.swift).
 //
-//   macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid>]
+//   macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid>] [--manual]
 //     --package   the unpacked hooks package (its Windows folder is shared with the VM)
 //     --data      where the games' choices (games.json) and the VM's token are kept
 //     --vm        the Parallels VM (the running one unless given)
+//     --manual    no prlctl: waits for MacPopupHooks.exe opened by hand in Windows (as without Parallels Pro)
 //   MACPOPUP_HOOKS_TOKEN (environment): what WebSocket clients give as their subprotocol, "macpopup-hooks.<token>"
 // It prints {"port": <port>} on stdout once the WebSocket listens, logs on stderr, and ends when its stdin closes
 // (MacPopup quit, or stopped it).
+//
+//   macpopup-hooks --package <folder> --data <folder> --export <zip>
+// saves the Windows folder as a zip to open by hand in Windows (its MacPopupHooks.json names this Mac's addresses and
+// the VM's token), then ends.
 
 import Foundation
 
@@ -26,19 +31,32 @@ var arguments: [String: String] = [:]
 do {
     var iterator = CommandLine.arguments.dropFirst().makeIterator()
     while let argument = iterator.next() {
-        guard argument.hasPrefix("--"), let value = iterator.next() else { fatal("unexpected argument \(argument)") }
-        arguments[String(argument.dropFirst(2))] = value
+        guard argument.hasPrefix("--") else { fatal("unexpected argument \(argument)") }
+        let name = String(argument.dropFirst(2))
+        if name == "manual" {
+            arguments[name] = ""
+            continue
+        }
+        guard let value = iterator.next() else { fatal("no value for \(argument)") }
+        arguments[name] = value
     }
 }
 guard let package = arguments["package"], let data = arguments["data"] else {
-    fatal("usage: macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid>]")
+    fatal("usage: macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid>] [--manual] | --export <zip>")
+}
+let windowsFolder = URL(fileURLWithPath: package).standardizedFileURL.appendingPathComponent("Windows").path
+if let zip = arguments["export"] {
+    let vm = VM(folder: windowsFolder, dataDirectory: data)
+    if let problem = vm.export(to: zip) { fatal(problem) }
+    print("{\"exported\": true}")
+    exit(0)
 }
 guard let token = ProcessInfo.processInfo.environment["MACPOPUP_HOOKS_TOKEN"], token.count >= 32 else {
     fatal("no MACPOPUP_HOOKS_TOKEN")
 }
 
 let server = Server(token: token)
-let vm = VM(folder: URL(fileURLWithPath: package).standardizedFileURL.appendingPathComponent("Windows").path, dataDirectory: data)
+let vm = VM(folder: windowsFolder, dataDirectory: data, manual: arguments["manual"] != nil)
 let hooks = Hooks(server: server, vm: vm, games: Games(directory: data))
 server.start { port in
     print("{\"port\": \(port)}")

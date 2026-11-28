@@ -78,6 +78,16 @@ final class Luna {
         vm.send(["cmd": "detach", "pid": pid])
     }
 
+    /// Windows' helper was quit there: LunaHook unloaded itself from the game with it.
+    func windowsQuit() {
+        guard state != .ended, state != .failed else { return }
+        log("pid \(pid) unhooked: MacPopupHooks was quit in Windows")
+        flush()
+        state = .ended
+        problem = "MacPopupHooks was quit in Windows"
+        changed()
+    }
+
     func select(_ keys: [String]) {
         selected = keys
         games.update(path) {

@@ -8,7 +8,8 @@
 // into Windows, copied to %LOCALAPPDATA%\MacPopupHooks first. A helper of another build (the folder's build-id) is
 // asked to quit and started again.
 //
-// Without (Parallels Standard): it listens on all addresses and waits for a helper the user started from the folder.
+// Without (Parallels Standard), or with --manual: it listens on all addresses, for connections from private networks
+// only, and waits for a helper the user opened in Windows, from the folder or from a zip of it (export).
 
 import Foundation
 import Network
@@ -21,6 +22,8 @@ final class VM {
         case starting
         /// For the helper to connect: in automatic mode it's starting, in manual mode the user has to open it.
         case waiting(String)
+        /// Waiting too, for a helper quit in Windows: it won't connect again until it's started again.
+        case quit
         case connected
         case failed(String)
     }
@@ -33,11 +36,15 @@ final class VM {
     /// The Parallels VM, when the helper is started through prlctl.
     private(set) var vm: String?
     private var macAddress: String?
+    /// No prlctl: the user opens the helper in Windows.
+    let manual: Bool
 
     private let queue = DispatchQueue(label: "macpopup-hooks.vm")
     private var listener: NWListener?
     private var connection: NWConnection?
     private var hello: [String: Any]?
+    /// The build of the helper connected in Windows, if one is.
+    var runningBuild: String? { queue.sync { connection == nil ? nil : hello?["build"] as? String } }
     private let helloSignal = DispatchSemaphore(value: 0)
     /// The setup is done: later hellos are reconnections.
     private var started = false
@@ -49,8 +56,9 @@ final class VM {
     var onEvent: ([String: Any]) -> Void = { _ in }
     var onReconnect: () -> Void = {}
 
-    init(folder: String, dataDirectory: String) {
+    init(folder: String, dataDirectory: String, manual: Bool = false) {
         self.folder = folder
+        self.manual = manual
         build = (try? String(contentsOfFile: folder + "/build-id", encoding: .utf8)) ?? ""
         let tokenPath = dataDirectory + "/vm-token"
         if let saved = try? String(contentsOfFile: tokenPath, encoding: .utf8), saved.count >= 32 {
@@ -80,7 +88,7 @@ final class VM {
     private func setUp(requested: String?) {
         log("setting up for \(requested.map { "VM \($0)" } ?? "the running VM")")
         report(.starting)
-        if FileManager.default.isExecutableFile(atPath: prlctlPath),
+        if !manual, FileManager.default.isExecutableFile(atPath: prlctlPath),
            let list = (try? JSONSerialization.jsonObject(with: VM.prlctl(["list", "--json"]))) as? [[String: Any]] {
             let running = list.filter { $0["status"] as? String == "running" }
             // (A uuid with or without its dashes and braces: Coherence's apps have it without.)
@@ -200,10 +208,63 @@ final class VM {
 
     /// MacPopupHooks.json in the folder: where the helper finds the Mac (each address in turn) and its token.
     private func writeConfig() {
-        let addresses = macAddress.map { [$0] } ?? VM.localAddresses().map { VM.text($0.address) }
+        writeConfig(in: folder, addresses: macAddress.map { [$0] } ?? VM.localAddresses().map { VM.text($0.address) })
+    }
+
+    @discardableResult private func writeConfig(in folder: String, addresses: [String]) -> Bool {
         let config: [String: Any] = ["mac": addresses, "port": Int(port), "token": token]
-        guard let json = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]) else { return }
-        FileManager.default.createFile(atPath: folder + "/MacPopupHooks.json", contents: json, attributes: [.posixPermissions: 0o600])
+        guard let json = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]) else { return false }
+        return FileManager.default.createFile(atPath: folder + "/MacPopupHooks.json", contents: json, attributes: [.posixPermissions: 0o600])
+    }
+
+    /// The folder as a zip of a MacPopupHooks folder, with MacPopupHooks.json naming every address of this Mac
+    /// (Parallels' networks first): for opening the helper by hand in Windows. A problem, if any.
+    func export(to zip: String) -> String? {
+        let manager = FileManager.default
+        let staging = manager.temporaryDirectory.appendingPathComponent("macpopup-hooks-\(UUID().uuidString)", isDirectory: true)
+        defer { try? manager.removeItem(at: staging) }
+        let copy = staging.appendingPathComponent("MacPopupHooks").path
+        do {
+            try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+            try manager.copyItem(atPath: folder, toPath: copy)
+        } catch {
+            return "couldn’t copy the Windows folder: \(error.localizedDescription)"
+        }
+        guard writeConfig(in: copy, addresses: VM.localAddresses().map { VM.text($0.address) }) else {
+            return "couldn’t write MacPopupHooks.json"
+        }
+        try? manager.removeItem(atPath: zip)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        // (No macOS metadata: ._ files in Windows.)
+        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", "--keepParent", copy, zip]
+        do { try process.run() } catch { return "couldn’t run ditto: \(error.localizedDescription)" }
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? nil : "couldn’t make the zip"
+    }
+
+    /// An address of a private network (10/8, 172.16/12, 192.168/16, 169.254/16; IPv6 link-local and unique local),
+    /// where a VM is.
+    static func isPrivate(_ endpoint: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        var ipv4: IPv4Address?
+        switch host {
+        case .ipv4(let address):
+            ipv4 = address
+        case .ipv6(let address):
+            if let mapped = address.asIPv4 {
+                ipv4 = mapped
+            } else {
+                let bytes = [UInt8](address.rawValue)
+                return bytes[0] & 0xFE == 0xFC || (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80)
+            }
+        default:
+            return false
+        }
+        guard let ipv4 else { return false }
+        let bytes = [UInt8](ipv4.rawValue)
+        return bytes[0] == 10 || (bytes[0] == 172 && bytes[1] & 0xF0 == 16) || (bytes[0] == 192 && bytes[1] == 168)
+            || (bytes[0] == 169 && bytes[1] == 254)
     }
 
     /// The VM's MacPopupHooks shared folder (read-only), added if missing or pointed at the folder if elsewhere. A
@@ -280,6 +341,12 @@ final class VM {
     }
 
     private func accept(_ connection: NWConnection) {
+        // Listening on every address (no VM): only from private networks.
+        guard macAddress != nil || VM.isPrivate(connection.endpoint) else {
+            log("refused a connection from \(connection.endpoint), outside private networks")
+            connection.cancel()
+            return
+        }
         var pending = Data()
         var greeted = false
         var quitInWindows = false
@@ -320,7 +387,7 @@ final class VM {
                     if self.connection === connection {
                         self.connection = nil
                         log(quitInWindows ? "MacPopupHooks was quit in Windows" : "disconnected from Windows; it connects again by itself")
-                        self.report(.waiting(quitInWindows ? "MacPopupHooks was quit in Windows: open it there again" : "Waiting for MacPopupHooks in Windows"))
+                        self.report(quitInWindows ? .quit : .waiting("Waiting for MacPopupHooks in Windows"))
                     }
                     return
                 }

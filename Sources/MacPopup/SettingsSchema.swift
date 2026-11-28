@@ -82,6 +82,8 @@ struct SettingsField: Identifiable {
         case iinaTranscripts
         /// The hooks package imported, with buttons to import and remove it (not a setting; see TextHooks).
         case hooksPackage
+        /// A button to save the Windows helper as a zip, for setting it up by hand (not a setting).
+        case hooksWindowsHelper
     }
 
     enum ConnectionTest {
@@ -354,6 +356,14 @@ enum SettingsSchema {
                     SettingsField(
                         "hooksPackage", "Hooks package", .hooksPackage,
                         hint: "Import MacPopupHooks.zip from MacPopup’s GitHub releases. Its helper in Windows starts by itself with Parallels Desktop Pro or Business, or is opened in Windows with Standard."
+                    ),
+                    SettingsField(
+                        "hooksManualSetup", "Open the Windows helper by hand", .checkbox,
+                        hint: "MacPopup then neither shares the helper with Windows nor starts it there, even with Parallels Desktop Pro or Business: save it below and open it in Windows yourself. Used from the next Select Hook… once nothing is hooked."
+                    ),
+                    SettingsField(
+                        "hooksWindowsHelper", "Windows helper", .hooksWindowsHelper,
+                        hint: "Needed with Parallels Desktop Standard, where MacPopup can’t start it, or with the setting above: save it, extract the zip in Windows (the Mac’s files are in Windows’ File Explorer under Network → Mac), and open MacPopupHooks.exe in the extracted folder. Its icon then shows in Windows’ notification area, where Start with Windows keeps it running. Save it again after importing a new hooks package."
                     ),
                 ]
             ),

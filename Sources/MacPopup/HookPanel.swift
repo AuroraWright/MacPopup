@@ -39,6 +39,8 @@ struct HookTarget {
 @MainActor
 final class HookPanelController: NSObject, NSWindowDelegate {
     private var window: NSPanel?
+    /// Opens Settings at a section.
+    var openSettings: (String) -> Void = { _ in }
 
     func show(above level: NSWindow.Level) {
         let target = HookTarget.current()
@@ -60,7 +62,7 @@ final class HookPanelController: NSObject, NSWindowDelegate {
             window = panel
             panel.center()
         }
-        window?.contentViewController = NSHostingController(rootView: HookView(hooks: hooks, target: target))
+        window?.contentViewController = NSHostingController(rootView: HookView(hooks: hooks, target: target, openSettings: openSettings))
         window?.level = NSWindow.Level(rawValue: level.rawValue + 1)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -74,6 +76,7 @@ final class HookPanelController: NSObject, NSWindowDelegate {
 private struct HookView: View {
     @ObservedObject var hooks: TextHooks
     let target: HookTarget?
+    let openSettings: (String) -> Void
     @State private var selection: Int?
     @State private var showAll = false
     @State private var hookCode = ""
@@ -94,11 +97,20 @@ private struct HookView: View {
                 if state.setup.state != "connected" {
                     setup(state.setup)
                 }
+                if state.setup.outdated == true {
+                    HStack {
+                        Label("MacPopupHooks in Windows is from another hooks package: save the Windows helper again, and replace the extracted folder with the new one.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Open Settings") { openSettings("Text Hooks") }
+                    }
+                }
                 if let game = state.game, game.state != "ended" {
                     hooked(game, state)
                 } else {
                     if let game = state.game {
-                        Text("\(game.name) is no longer hooked.").foregroundStyle(.secondary)
+                        Text("\(game.name) is no longer hooked\(game.message.map { ": \($0)" } ?? "").").foregroundStyle(.secondary)
                     }
                     programs(state)
                 }
@@ -130,6 +142,23 @@ private struct HookView: View {
                 Label(setup.message ?? "Couldn’t reach Windows", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Spacer()
                 Button("Try Again") { hooks.restart() }
+            }
+        case "waiting" where setup.manual == true:
+            // Parallels Standard (no prlctl): the user opens the helper in Windows.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(setup.quit == true ? "MacPopupHooks was quit in Windows: open it there again." : "Waiting for MacPopupHooks in Windows.")
+                }
+                Text("Open MacPopupHooks.exe in Windows, from the folder extracted from the zip that Save Windows Helper… in Settings → Text Hooks saves.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Open Settings") { openSettings("Text Hooks") }
+            }
+        case "waiting" where setup.quit == true:
+            HStack {
+                Label("MacPopupHooks was quit in Windows", systemImage: "pause.circle").foregroundStyle(.secondary)
+                Spacer()
+                Button("Start Again") { hooks.restart() }
             }
         default:
             HStack(spacing: 6) {

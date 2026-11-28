@@ -206,6 +206,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
     }
 
     @objc private func selectHook() {
+        hookPanel.openSettings = { [weak self] section in
+            guard let self else { return }
+            settingsWindow.show(above: overlay.panel.level, section: section)
+        }
         hookPanel.show(above: overlay.panel.level)
     }
 
@@ -418,7 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         let hooks = TextHooks.shared
         guard hooks.isRunning else { return nil }
         guard let state = hooks.state else { return "Hooks: starting" }
-        if let game = state.game, game.state != "ended" {
+        // (Windows' helper away: the game's lines can't come.)
+        if let game = state.game, game.state != "ended", state.setup.state == "connected" {
             let mode = game.mode == "luna" ? "LunaHook" : game.mode
             switch game.state {
             case "connected": return "Hooks: \(game.name) (\(mode)) hooked"
@@ -431,7 +436,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         case "connected": return "Hooks: connected to \(state.setup.vm ?? "Windows")"
         case "failed", "waiting":
             let message = state.setup.message ?? "Waiting for Windows"
-            return "Hooks: " + message.prefix(1).lowercased() + message.dropFirst()
+            // ("Open MacPopupHooks.exe…" → "open …", but not "MacPopupHooks …".)
+            let word = message.prefix { $0 != " " }
+            let lowered = word.dropFirst().allSatisfy(\.isLowercase) ? message.prefix(1).lowercased() + message.dropFirst() : message
+            return "Hooks: " + lowered
         default: return "Hooks: starting"
         }
     }

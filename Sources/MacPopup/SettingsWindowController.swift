@@ -42,7 +42,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 removeModels: { [weak self] in self?.removeModels($0) },
                 clearTranscripts: { [weak self] in self?.clearTranscripts() },
                 importHooks: { [weak self] in self?.importHooks() },
-                removeHooks: { [weak self] in self?.removeHooks() }
+                removeHooks: { [weak self] in self?.removeHooks() },
+                saveWindowsHelper: { [weak self] in self?.saveWindowsHelper() }
             )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 820, height: 640),
@@ -300,6 +301,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 try await hooks.importPackage(from: url)
             } catch {
                 inform("Couldn’t import the hooks package", detail: error.localizedDescription, style: .warning)
+            }
+            hooks.busy = false
+        }
+    }
+
+    private func saveWindowsHelper() {
+        let panel = NSSavePanel()
+        panel.message = "Save the Windows helper, to extract and open in Windows."
+        panel.nameFieldStringValue = "MacPopupHooks.zip"
+        panel.allowedContentTypes = [.zip]
+        guard runModal(panel) == .OK, let url = panel.url else { return }
+        let hooks = TextHooks.shared
+        hooks.busy = true
+        Task {
+            do {
+                try await hooks.exportWindowsHelper(to: url)
+            } catch {
+                inform("Couldn’t save the Windows helper", detail: error.localizedDescription, style: .warning)
             }
             hooks.busy = false
         }

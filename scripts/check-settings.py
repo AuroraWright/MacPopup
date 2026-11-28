@@ -13,7 +13,7 @@ SCHEMA = 'Sources/MacPopup/SettingsSchema.swift'
 # Files that name settings without acting on them: their reads don't count as uses.
 NOT_USES = {DEFAULTS, SCHEMA, 'web/src/lib/yomitan-import.js'}
 # Settings' field kinds that aren't settings (a row of others, or buttons and statuses).
-NOT_SETTINGS = {'group', 'permission', 'convertedModels', 'iinaPlugin', 'iinaTranscripts', 'hooksPackage'}
+NOT_SETTINGS = {'group', 'permission', 'convertedModels', 'iinaPlugin', 'iinaTranscripts', 'hooksPackage', 'hooksWindowsHelper'}
 # Read from the settings without a default: the dictionaries' summaries a Yomitan with dictionaryInfo gives
 # (yomitan-profile.js, and Import Yomitan).
 UNDEFINED_READS = {'yomitanDictionaryInfo'}
