@@ -1,0 +1,347 @@
+// The Windows side: MacPopupHooks.exe (hooks/windows), the hooks package's helper in Windows, which connects to this
+// helper (port 47110) and says hello with the VM's token (<data>/vm-token, made once). The package's Windows folder
+// holds it, LunaTranslator's DLLs and MacPopupHooks.json, where it finds the Mac and the token when opened by hand.
+//
+// With Parallels' prlctl (Pro and Business editions) and a running VM: the VM and its address come from prlctl, the
+// listener is on the Mac's address on the VM's network only, the Windows folder is shared with the VM as MacPopupHooks
+// (read-only), and the helper is started when none connects within 2.5 s: through prlctl exec, as the user logged
+// into Windows, copied to %LOCALAPPDATA%\MacPopupHooks first. A helper of another build (the folder's build-id) is
+// asked to quit and started again.
+//
+// Without (Parallels Standard): it listens on all addresses and waits for a helper the user started from the folder.
+
+import Foundation
+import Network
+
+let prlctlPath = "/usr/local/bin/prlctl"
+
+final class VM {
+    /// Whether Windows' helper is connected, as the state's "setup".
+    enum Setup: Equatable {
+        case starting
+        /// For the helper to connect: in automatic mode it's starting, in manual mode the user has to open it.
+        case waiting(String)
+        case connected
+        case failed(String)
+    }
+
+    let port: UInt16 = 47110
+    let token: String
+    let build: String
+    let folder: String
+    let share = #"\\Mac\MacPopupHooks"#
+    /// The Parallels VM, when the helper is started through prlctl.
+    private(set) var vm: String?
+    private var macAddress: String?
+
+    private let queue = DispatchQueue(label: "macpopup-hooks.vm")
+    private var listener: NWListener?
+    private var connection: NWConnection?
+    private var hello: [String: Any]?
+    private let helloSignal = DispatchSemaphore(value: 0)
+    /// The setup is done: later hellos are reconnections.
+    private var started = false
+    /// prlctl exec, which stays while the helper runs (it waits for what it started); ended once the helper is up.
+    private var launcher: Process?
+
+    /// On the main queue: the setup changed, an event came, the helper connected again (after a break).
+    var onSetup: (Setup) -> Void = { _ in }
+    var onEvent: ([String: Any]) -> Void = { _ in }
+    var onReconnect: () -> Void = {}
+
+    init(folder: String, dataDirectory: String) {
+        self.folder = folder
+        build = (try? String(contentsOfFile: folder + "/build-id", encoding: .utf8)) ?? ""
+        let tokenPath = dataDirectory + "/vm-token"
+        if let saved = try? String(contentsOfFile: tokenPath, encoding: .utf8), saved.count >= 32 {
+            token = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            token = randomToken()
+            try? FileManager.default.createDirectory(atPath: dataDirectory, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: tokenPath, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600])
+        }
+    }
+
+    /// Finds the VM (`requested`, by name or uuid, or else the running one), shares the folder and starts the helper,
+    /// off the main queue.
+    func start(requested: String?) {
+        Thread.detachNewThread { self.setUp(requested: requested) }
+    }
+
+    private func report(_ setup: Setup) {
+        switch setup {
+        case .waiting(let message): log("waiting: \(message)")
+        case .failed(let message): log("failed: \(message)")
+        default: break
+        }
+        DispatchQueue.main.async { self.onSetup(setup) }
+    }
+
+    private func setUp(requested: String?) {
+        log("setting up for \(requested.map { "VM \($0)" } ?? "the running VM")")
+        report(.starting)
+        if FileManager.default.isExecutableFile(atPath: prlctlPath),
+           let list = (try? JSONSerialization.jsonObject(with: VM.prlctl(["list", "--json"]))) as? [[String: Any]] {
+            let running = list.filter { $0["status"] as? String == "running" }
+            // (A uuid with or without its dashes and braces: Coherence's apps have it without.)
+            let uuid = { (text: String?) in text?.lowercased().filter { $0.isHexDigit } }
+            let entry = running.first { $0["name"] as? String == requested || (uuid($0["uuid"] as? String) == uuid(requested) && requested != nil) }
+                ?? running.first
+            guard let name = entry?["name"] as? String else {
+                report(.failed("No Parallels virtual machine is running"))
+                return
+            }
+            let info = (try? JSONSerialization.jsonObject(with: VM.prlctl(["list", "-i", name, "--json"]))) as? [[String: Any]]
+            let addresses = (info?.first?["Network"] as? [String: Any])?["ipAddresses"] as? [[String: Any]] ?? []
+            guard let address = addresses.first(where: { $0["type"] as? String == "ipv4" })?["ip"] as? String else {
+                report(.failed("\(name) has no network address yet (are Parallels Tools running in it?)"))
+                return
+            }
+            guard let mac = VM.localAddress(near: address) else {
+                report(.failed("This Mac has no address on \(name)’s network"))
+                return
+            }
+            vm = name
+            macAddress = mac
+            log("\(name) at \(address), this Mac at \(mac)")
+            if let problem = shareFolder() {
+                report(.failed(problem))
+                return
+            }
+        }
+        writeConfig()
+        if let problem = listen() {
+            report(.failed(problem))
+            return
+        }
+        guard let vm else {
+            log("no prlctl: waiting on port \(port) for MacPopupHooks.exe, opened in Windows")
+            report(.waiting("Open MacPopupHooks.exe in Windows"))
+            helloSignal.wait()
+            if let running = hello?["build"] as? String, running != build {
+                log("build \(running) running in Windows, \(build) here")
+            }
+            queue.sync { started = true }
+            report(.connected)
+            return
+        }
+        if helloSignal.wait(timeout: .now() + 2.5) == .timedOut {
+            report(.waiting("Starting MacPopupHooks in \(vm)"))
+            launch()
+            guard helloSignal.wait(timeout: .now() + 30) == .success else {
+                report(.failed("MacPopupHooks didn’t start in \(vm)"))
+                return
+            }
+        }
+        if let running = hello?["build"] as? String, running != build {
+            log("build \(running) running in Windows, \(build) in the package: replacing it")
+            report(.waiting("Updating MacPopupHooks in \(vm)"))
+            send(["cmd": "quit"])
+            Thread.sleep(forTimeInterval: 1)
+            launch()
+            guard helloSignal.wait(timeout: .now() + 30) == .success else {
+                report(.failed("MacPopupHooks didn’t start in \(vm)"))
+                return
+            }
+        }
+        launcher?.terminate()
+        log("connected, build \(hello?["build"] as? String ?? "?")")
+        queue.sync { started = true }
+        report(.connected)
+    }
+
+    static func prlctl(_ arguments: [String]) -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: prlctlPath)
+        process.arguments = arguments
+        // Not the helper's stdin: prlctl exec makes its stdin non-blocking (the helper ends when its stdin closes).
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return Data() }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return data
+    }
+
+    /// This Mac's IPv4 addresses (with their netmasks), Parallels' networks (bridge, vnic) first, then the others.
+    static func localAddresses() -> [(name: String, address: in_addr_t, mask: in_addr_t)] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return [] }
+        defer { freeifaddrs(list) }
+        var result: [(name: String, address: in_addr_t, mask: in_addr_t)] = []
+        for entry in sequence(first: list, next: { $0?.pointee.ifa_next }) {
+            guard let entry = entry?.pointee, let raw = entry.ifa_addr, raw.pointee.sa_family == sa_family_t(AF_INET),
+                  let rawMask = entry.ifa_netmask, entry.ifa_flags & UInt32(IFF_LOOPBACK) == 0 else { continue }
+            let own = raw.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            let mask = rawMask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            // Link-local 169.254/16.
+            guard UInt32(bigEndian: own) >> 16 != 0xA9FE else { continue }
+            result.append((String(cString: entry.ifa_name), own, mask))
+        }
+        let parallels = { (name: String) in name.hasPrefix("bridge") || name.hasPrefix("vnic") }
+        return result.filter { parallels($0.name) } + result.filter { !parallels($0.name) }
+    }
+
+    static func text(_ address: in_addr_t) -> String {
+        var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        var copy = in_addr(s_addr: address)
+        inet_ntop(AF_INET, &copy, &text, socklen_t(text.count))
+        return String(cString: text)
+    }
+
+    /// This Mac's IPv4 address on the network of address.
+    static func localAddress(near address: String) -> String? {
+        var target = in_addr()
+        guard inet_pton(AF_INET, address, &target) == 1 else { return nil }
+        return localAddresses().first { $0.address & $0.mask == target.s_addr & $0.mask }.map { text($0.address) }
+    }
+
+    /// MacPopupHooks.json in the folder: where the helper finds the Mac (each address in turn) and its token.
+    private func writeConfig() {
+        let addresses = macAddress.map { [$0] } ?? VM.localAddresses().map { VM.text($0.address) }
+        let config: [String: Any] = ["mac": addresses, "port": Int(port), "token": token]
+        guard let json = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]) else { return }
+        FileManager.default.createFile(atPath: folder + "/MacPopupHooks.json", contents: json, attributes: [.posixPermissions: 0o600])
+    }
+
+    /// The VM's MacPopupHooks shared folder (read-only), added if missing or pointed at the folder if elsewhere. A
+    /// problem, if any.
+    private func shareFolder() -> String? {
+        guard let vm else { return nil }
+        let info = String(decoding: VM.prlctl(["list", "-i", vm]), as: UTF8.self)
+        let line = info.split(separator: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("MacPopupHooks (") }
+        let wanted = "path='\(folder)'"
+        if let line, line.contains(wanted), line.contains("mode='ro'") { return nil }
+        log("sharing \(folder) with \(vm) as MacPopupHooks (read-only)")
+        if info.contains("Host Shared Folders: (-)") {
+            _ = VM.prlctl(["set", vm, "--shf-host", "on"])
+        }
+        let description = "MacPopup’s text hooks (read-only)"
+        if line != nil {
+            _ = VM.prlctl(["set", vm, "--shf-host-set", "MacPopupHooks", "--path", folder, "--mode", "ro", "--shf-description", description])
+        } else {
+            _ = VM.prlctl(["set", vm, "--shf-host-add", "MacPopupHooks", "--path", folder, "--mode", "ro", "--shf-description", description])
+        }
+        guard String(decoding: VM.prlctl(["list", "-i", vm]), as: UTF8.self).contains(wanted) else {
+            return "Couldn’t share the hooks package’s Windows folder with \(vm)"
+        }
+        return nil
+    }
+
+    /// Listens for the helper; a problem, if any.
+    private func listen() -> String? {
+        let parameters = NWParameters.tcp
+        if let macAddress {
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(macAddress), port: NWEndpoint.Port(rawValue: port)!)
+        }
+        do {
+            listener = macAddress == nil ? try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!) : try NWListener(using: parameters)
+        } catch {
+            return "Couldn’t listen on port \(port) for Windows: \(error.localizedDescription)"
+        }
+        listener?.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+        listener?.stateUpdateHandler = { [weak self, port] state in
+            if case .failed(let error) = state { self?.report(.failed("Couldn’t listen on port \(port) for Windows: \(error.localizedDescription)")) }
+        }
+        listener?.start(queue: queue)
+        return nil
+    }
+
+    private func launch() {
+        guard let vm, let macAddress else { return }
+        log("starting MacPopupHooks in \(vm)")
+        let local = #"%LOCALAPPDATA%\MacPopupHooks"#
+        let command = #"xcopy /D /Y /Q /I /C "\#(share)" "\#(local)" >nul & start "" "\#(local)\MacPopupHooks.exe" --mac \#(macAddress):\#(port) --token \#(token) --build \#(build)"#
+        // Not waited for: the helper connects when it's up.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: prlctlPath)
+        process.arguments = ["exec", vm, "--current-user", "cmd", "/c", command]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        let token = token
+        process.terminationHandler = { process in
+            // (Stopped once the helper connected, or ended on its own: why, if it failed.)
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .replacingOccurrences(of: token, with: "…").trimmingCharacters(in: .whitespacesAndNewlines)
+            log("prlctl exec ended (\(process.terminationReason == .uncaughtSignal ? "signal" : "status") \(process.terminationStatus))"
+                + (message.isEmpty ? "" : ": \(message)"))
+        }
+        do {
+            try process.run()
+        } catch {
+            log("couldn’t run prlctl exec: \(error.localizedDescription)")
+            return
+        }
+        launcher = process
+    }
+
+    private func accept(_ connection: NWConnection) {
+        var pending = Data()
+        var greeted = false
+        var quitInWindows = false
+        func receive() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
+                guard let self else { return }
+                if let data { pending.append(data) }
+                while let end = pending.firstIndex(of: 10) {
+                    let line = pending[pending.startIndex..<end]
+                    pending.removeSubrange(pending.startIndex...end)
+                    guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+                    if !greeted {
+                        guard object["hello"] as? String == "MacPopupHooks", object["token"] as? String == self.token else {
+                            log("a connection from Windows without the token, from \(connection.endpoint)")
+                            connection.cancel()
+                            return
+                        }
+                        greeted = true
+                        let again = self.started
+                        self.connection?.cancel()
+                        self.connection = connection
+                        self.hello = object
+                        self.helloSignal.signal()
+                        if again {
+                            log("connected again")
+                            self.report(.connected)
+                            DispatchQueue.main.async { self.onReconnect() }
+                        }
+                    } else if object["event"] as? String == "quitInWindows" {
+                        quitInWindows = true
+                        log("quit in Windows")
+                    } else {
+                        DispatchQueue.main.async { self.onEvent(object) }
+                    }
+                }
+                if complete || error != nil {
+                    connection.cancel()
+                    if self.connection === connection {
+                        self.connection = nil
+                        log(quitInWindows ? "MacPopupHooks was quit in Windows" : "disconnected from Windows; it connects again by itself")
+                        self.report(.waiting(quitInWindows ? "MacPopupHooks was quit in Windows: open it there again" : "Waiting for MacPopupHooks in Windows"))
+                    }
+                    return
+                }
+                receive()
+            }
+        }
+        connection.start(queue: queue)
+        receive()
+    }
+
+    func send(_ object: [String: Any]) {
+        guard let json = try? JSONSerialization.data(withJSONObject: object) else { return }
+        queue.async {
+            self.connection?.send(content: json + Data([10]), completion: .contentProcessed { _ in })
+        }
+    }
+}
+
+/// 24 random bytes in hex.
+func randomToken() -> String {
+    var bytes = [UInt8](repeating: 0, count: 24)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { fatal("no random bytes") }
+    return bytes.map { String(format: "%02x", $0) }.joined()
+}

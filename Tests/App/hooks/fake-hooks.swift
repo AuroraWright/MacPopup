@@ -1,0 +1,117 @@
+// fake-hooks: stands in for the hooks package's helper (hooks/mac's macpopup-hooks) in app tests, without Parallels:
+// started by MacPopup as that is (--package, --data, MACPOPUP_HOOKS_TOKEN), it prints its port, serves the same
+// WebSocket (the token as subprotocol) and plays a game being hooked with LunaHook:
+//   connected: Windows' helper is connected, Game.exe (hooked before) and notepad.exe (ARM64) are running
+//   {"cmd": "hook", "pid": 7240}   Game.exe is hooked: two threads, the second selected (as remembered), whose line
+//                                  is then sent: 「テストの台詞です。」
+//   {"cmd": "select", "threads"}   the selection; the first thread's next line is sent if it's selected
+//   {"cmd": "unhook"}              the game ended
+// Every command is written to hooks-commands.jsonl beside the data folder (the run folder, in tests), for the test to
+// check.
+import Foundation
+import Network
+
+var arguments: [String: String] = [:]
+var iterator = CommandLine.arguments.dropFirst().makeIterator()
+while let name = iterator.next(), let value = iterator.next() { arguments[String(name.dropFirst(2))] = value }
+let data = arguments["data"]!
+let token = ProcessInfo.processInfo.environment["MACPOPUP_HOOKS_TOKEN"]!
+let queue = DispatchQueue(label: "fake-hooks")
+var connections: [NWConnection] = []
+
+let threads: [(key: String, name: String, hc: String, last: String)] = [
+    ("HS0@0 ctx=0 ctx2=0", "GetGlyphOutlineA", "HS0@0", "メニュー"),
+    ("HQ-8@5C970D:Game.exe ctx=1 ctx2=0", "MAGES_text", "HQ-8@5C970D:Game.exe", "テストの台詞です。"),
+]
+var selected = ["HQ-8@5C970D:Game.exe ctx=1 ctx2=0"]
+var game: [String: Any]?
+
+func state() -> [String: Any] {
+    [
+        "protocol": 1,
+        "setup": ["state": "connected", "vm": "Windows 11"],
+        "programs": [
+            ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "arch": "x86", "titles": ["STEINS;GATE"], "remembered": true],
+            ["pid": 4100, "name": "notepad.exe", "path": #"C:\Program Files\WindowsApps\Notepad\notepad.exe"#, "arch": "arm64", "titles": ["Untitled - Notepad"], "remembered": false],
+        ],
+        "game": game ?? NSNull(),
+        "threads": game == nil ? [] : threads.map { thread in
+            ["key": thread.key, "name": thread.name, "hc": thread.hc, "last": thread.last, "order": selected.firstIndex(of: thread.key).map { $0 as Any } ?? NSNull()]
+        },
+        "hookCodes": [],
+    ]
+}
+
+func send(_ object: [String: Any]) {
+    let json = try! JSONSerialization.data(withJSONObject: object)
+    let context = NWConnection.ContentContext(identifier: "message", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+    for connection in connections {
+        connection.send(content: json, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
+    }
+}
+
+func command(_ command: [String: Any]) {
+    let log = try! JSONSerialization.data(withJSONObject: command, options: [.sortedKeys]) + Data([10])
+    let file = (data as NSString).deletingLastPathComponent + "/hooks-commands.jsonl"
+    if let handle = FileHandle(forWritingAtPath: file) {
+        handle.seekToEndOfFile()
+        handle.write(log)
+        handle.closeFile()
+    } else {
+        FileManager.default.createFile(atPath: file, contents: log)
+    }
+    switch command["cmd"] as? String {
+    case "hook":
+        game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "luna", "state": "connected", "engine": "_5pb"]
+        send(["hooks": state()])
+        queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「テストの台詞です。」", "source": "luna"]) }
+    case "select":
+        selected = command["threads"] as? [String] ?? []
+        send(["hooks": state()])
+        if selected.contains(threads[0].key) {
+            queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "メニューを開いた。", "source": "luna"]) }
+        }
+    case "unhook":
+        game?["state"] = "ended"
+        send(["hooks": state()])
+    default:
+        break
+    }
+}
+
+let parameters = NWParameters(tls: nil)
+let options = NWProtocolWebSocket.Options()
+options.setClientRequestHandler(queue) { subprotocols, _ in
+    subprotocols.contains("macpopup-hooks.\(token)")
+        ? NWProtocolWebSocket.Response(status: .accept, subprotocol: "macpopup-hooks.\(token)")
+        : NWProtocolWebSocket.Response(status: .reject, subprotocol: nil)
+}
+parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+let listener = try! NWListener(using: parameters)
+listener.newConnectionHandler = { connection in
+    connections.append(connection)
+    connection.stateUpdateHandler = { if case .ready = $0 { send(["hooks": state()]) } }
+    connection.start(queue: queue)
+    func receive() {
+        connection.receiveMessage { message, _, _, error in
+            guard error == nil else { return }
+            if let message, let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
+               let hooks = object["hooks"] as? [String: Any] { command(hooks) }
+            receive()
+        }
+    }
+    receive()
+}
+listener.stateUpdateHandler = { state in
+    if case .ready = state, let port = listener.port?.rawValue {
+        print("{\"port\": \(port)}")
+        fflush(stdout)
+    }
+}
+listener.start(queue: queue)
+Thread.detachNewThread {
+    while FileHandle.standardInput.availableData.count > 0 {}
+    exit(0)
+}
+dispatchMain()

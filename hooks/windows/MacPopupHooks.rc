@@ -1,0 +1,4 @@
+// 1: the icon (connected, and the exe's), 2: faded (waiting for the Mac); made by make-icons.py.
+1 ICON "icon.ico"
+2 ICON "icon-idle.ico"
+1 24 "app.manifest"

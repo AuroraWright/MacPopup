@@ -80,6 +80,8 @@ struct SettingsField: Identifiable {
         case iinaPlugin
         /// The transcripts of IINA's videos kept, with a button to clear them (not a setting).
         case iinaTranscripts
+        /// The hooks package imported, with buttons to import and remove it (not a setting; see TextHooks).
+        case hooksPackage
     }
 
     enum ConnectionTest {
@@ -345,6 +347,16 @@ enum SettingsSchema {
                 ),
                 SettingsField("showConnectionErrors", "Show connection error messages", .checkbox, hint: "Shows a message when a WebSocket can’t connect, or loses its connection."),
             ]),
+            SettingsSection(
+                title: "Text Hooks", symbol: "link",
+                description: "Reads text directly from games in Parallels’ Windows virtual machine with LunaTranslator’s LunaHook, like a text hooker sending to a WebSocket. Choose the game and its text in Select Hook… in the menu bar, after selecting the game’s window as the captured window.",
+                fields: [
+                    SettingsField(
+                        "hooksPackage", "Hooks package", .hooksPackage,
+                        hint: "Import MacPopupHooks.zip from MacPopup’s GitHub releases. Its helper in Windows starts by itself with Parallels Desktop Pro or Business, or is opened in Windows with Standard."
+                    ),
+                ]
+            ),
             SettingsSection(title: "Floating Window", symbol: "text.alignleft", fields: [
                 SettingsField("boxOpacity", "Background opacity", .percentSlider(step: 0.05), hint: "Adjusts background opacity while keeping text fully visible."),
                 SettingsField(

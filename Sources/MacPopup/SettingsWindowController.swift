@@ -40,7 +40,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 resetAll: { [weak self] in self?.resetAll() },
                 loadModels: { [weak self] in self?.loadModels($0) },
                 removeModels: { [weak self] in self?.removeModels($0) },
-                clearTranscripts: { [weak self] in self?.clearTranscripts() }
+                clearTranscripts: { [weak self] in self?.clearTranscripts() },
+                importHooks: { [weak self] in self?.importHooks() },
+                removeHooks: { [weak self] in self?.removeHooks() }
             )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 820, height: 640),
@@ -282,6 +284,39 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             }
             models.busy = false
             models.refresh()
+        }
+    }
+
+    private func importHooks() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose the hooks package (MacPopupHooks-<version>.zip, from MacPopup’s GitHub releases)."
+        panel.allowedContentTypes = [.zip]
+        panel.canChooseDirectories = false
+        guard runModal(panel) == .OK, let url = panel.url else { return }
+        let hooks = TextHooks.shared
+        hooks.busy = true
+        Task {
+            do {
+                try await hooks.importPackage(from: url)
+            } catch {
+                inform("Couldn’t import the hooks package", detail: error.localizedDescription, style: .warning)
+            }
+            hooks.busy = false
+        }
+    }
+
+    private func removeHooks() {
+        let alert = NSAlert()
+        alert.messageText = "Remove the hooks package?"
+        alert.informativeText = "Games can’t be hooked until it’s imported again. The threads chosen for them are kept."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].hasDestructiveAction = true
+        guard runModal(alert) == .alertFirstButtonReturn else { return }
+        do {
+            try TextHooks.shared.removePackage()
+        } catch {
+            inform("Couldn’t remove the hooks package", detail: error.localizedDescription, style: .warning)
         }
     }
 

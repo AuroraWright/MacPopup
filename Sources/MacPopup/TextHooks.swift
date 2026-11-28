@@ -1,0 +1,393 @@
+import AppKit
+import OCREngines
+import Security
+
+/// Text hooks for games (Select Hook… in the menu bar): the hooks package, a zip published on its own and imported in
+/// Settings → Text Hooks (made by scripts/build-hooks.sh), holds a helper, macpopup-hooks (hooks/mac), which hooks games
+/// in Parallels' Windows VM through its own helper there. It runs only while hooking can happen: from Select Hook…
+/// until nothing is hooked (Unhook, the game quit, or the panel closed without hooking).
+///
+/// The helper serves a WebSocket on localhost, for clients giving its token as their subprotocol: the overlay's page
+/// takes the game's lines from it, as from any WebSocket (window.__macpopupHooks in overlay.js), and this connection
+/// its state (TextHooks.State) and sends its commands.
+@MainActor
+final class TextHooks: ObservableObject {
+    static let shared = TextHooks()
+    /// The package's protocol this MacPopup speaks (its manifest's "protocol", Hooks.protocolVersion in hooks/mac).
+    static let protocolVersion = 1
+
+    struct Manifest {
+        var version: String
+        var lunaTranslator: String
+    }
+
+    /// What the helper is doing (see Hooks.swift in hooks/mac).
+    struct State: Decodable {
+        struct Setup: Decodable {
+            /// starting, waiting, connected or failed.
+            var state: String
+            var message: String?
+            var vm: String?
+        }
+
+        struct Program: Decodable, Identifiable {
+            var pid: Int
+            var name: String
+            var path: String
+            /// x86, x64 or arm64, "" when unknown.
+            var arch: String
+            /// Its visible windows'.
+            var titles: [String]
+            /// Hooked before.
+            var remembered: Bool
+            var id: Int { pid }
+        }
+
+        struct Game: Decodable {
+            var pid: Int
+            var name: String
+            var path: String
+            var mode: String
+            /// injecting, elevating, connected, failed or ended.
+            var state: String
+            var message: String?
+            var engine: String?
+        }
+
+        struct TextThread: Decodable, Identifiable {
+            var key: String
+            var name: String
+            var hc: String
+            var last: String
+            /// Its place in the selection, if selected.
+            var order: Int?
+            var id: String { key }
+        }
+
+        var setup: Setup
+        var programs: [Program]
+        var game: Game?
+        var threads: [TextThread]
+        var hookCodes: [String]
+    }
+
+    @Published private(set) var manifest: Manifest?
+    @Published private(set) var state: State?
+    /// The helper is running.
+    @Published private(set) var isRunning = false
+    /// Why the helper couldn't start, or stopped.
+    @Published private(set) var problem: String?
+    /// The package is being imported or removed.
+    @Published var busy = false
+    /// The Select Hook panel is open: the helper keeps running while it is, hooked or not.
+    var isPanelOpen = false {
+        didSet { stopIfIdle() }
+    }
+
+    /// The state, the package or the helper changed (for the menu bar).
+    var onChange: () -> Void = {}
+    /// Runs JavaScript in the overlay's page.
+    var evaluate: (String) -> Void = { _ in }
+
+    private var process: Process?
+    private var input: Pipe?
+    private var token = ""
+    private var port: UInt16?
+    private var socket: URLSessionWebSocketTask?
+    /// The VM the helper was started for.
+    private var vm: String?
+
+    private init() {
+        manifest = Self.readManifest(at: Self.packageDirectory)
+    }
+
+    /// Where the package and the games' choices are kept: Application Support/MacPopup, or MACPOPUP_HOOKS_DIRECTORY
+    /// (for test runs).
+    private static var base: URL {
+        DevelopmentEnvironment["MACPOPUP_HOOKS_DIRECTORY"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacPopup", isDirectory: true)
+    }
+
+    static var packageDirectory: URL { base.appendingPathComponent("Hooks", isDirectory: true) }
+    /// games.json and the VM's token (kept when the package is replaced).
+    static var dataDirectory: URL { base.appendingPathComponent("HooksData", isDirectory: true) }
+    private static var helper: URL { packageDirectory.appendingPathComponent("macpopup-hooks") }
+
+    /// A game is hooked (or being hooked).
+    var hookedGame: State.Game? {
+        guard let game = state?.game, game.state != "ended", game.state != "failed" else { return nil }
+        return game
+    }
+
+    // MARK: The package
+
+    private static func readManifest(at directory: URL) -> Manifest? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let version = object["version"] as? String else { return nil }
+        return Manifest(version: version, lunaTranslator: object["lunaTranslator"] as? String ?? "")
+    }
+
+    struct Failure: LocalizedError {
+        let message: String
+        init(_ message: String) { self.message = message }
+        var errorDescription: String? { message }
+    }
+
+    /// Replaces the package with the one in a zip, after checking it's one MacPopup can use.
+    func importPackage(from archive: URL) async throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: Self.base, withIntermediateDirectories: true)
+        let staging = Self.base.appendingPathComponent("Hooks-\(UUID().uuidString)", isDirectory: true)
+        defer { try? manager.removeItem(at: staging) }
+        try await Self.unzip(archive, to: staging)
+        guard let data = try? Data(contentsOf: staging.appendingPathComponent("manifest.json")),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], object["format"] as? Int == 1 else {
+            throw Failure("This file isn’t a MacPopup hooks package.")
+        }
+        let packageProtocol = object["protocol"] as? Int ?? 0
+        if packageProtocol < Self.protocolVersion {
+            throw Failure("This hooks package is too old for this version of MacPopup: import a newer one.")
+        }
+        if packageProtocol > Self.protocolVersion {
+            throw Failure("This hooks package is too new for this version of MacPopup: update MacPopup, or import an older package.")
+        }
+        if let problem = Self.verify(staging.appendingPathComponent("macpopup-hooks")) {
+            throw Failure(problem)
+        }
+        stop()
+        if manager.fileExists(atPath: Self.packageDirectory.path) {
+            _ = try manager.replaceItemAt(Self.packageDirectory, withItemAt: staging)
+        } else {
+            try manager.moveItem(at: staging, to: Self.packageDirectory)
+        }
+        manifest = Self.readManifest(at: Self.packageDirectory)
+        problem = nil
+        onChange()
+    }
+
+    func removePackage() throws {
+        stop()
+        if FileManager.default.fileExists(atPath: Self.packageDirectory.path) {
+            try FileManager.default.removeItem(at: Self.packageDirectory)
+        }
+        manifest = nil
+        onChange()
+    }
+
+    private static func unzip(_ archive: URL, to directory: URL) async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, directory.path]
+        let errors = Pipe()
+        process.standardError = errors
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            process.terminationHandler = { process in
+                if process.terminationStatus == 0 {
+                    continuation.resume()
+                } else {
+                    let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    continuation.resume(throwing: Failure("Couldn’t extract the archive" + (message.isEmpty ? "." : ": \(message)")))
+                }
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    /// Why the helper at `url` mustn't run, if it mustn't: it has to be signed by MacPopup's own team (any signature in
+    /// an ad hoc signed development build).
+    private static func verify(_ url: URL) -> String? {
+        var code: SecStaticCode?
+        guard FileManager.default.isExecutableFile(atPath: url.path),
+              SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
+            return "The hooks package has no helper."
+        }
+        var requirement: SecRequirement?
+        if let team = ownTeam {
+            guard SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"" as CFString, [], &requirement) == errSecSuccess
+            else { return "Couldn’t check the hooks package’s signature." }
+        }
+        guard SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement) == errSecSuccess else {
+            return "The hooks package isn’t signed by MacPopup’s developer."
+        }
+        return nil
+    }
+
+    /// The team MacPopup is signed by (nil when ad hoc signed).
+    private static let ownTeam: String? = {
+        var code: SecCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              let staticCode = { () -> SecStaticCode? in
+                  var staticCode: SecStaticCode?
+                  return SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess ? staticCode : nil
+              }(),
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }()
+
+    // MARK: The helper
+
+    /// Starts the helper, for the Parallels VM `vm` (its name or uuid; the running one when nil), if it isn't running.
+    func start(vm: String?) {
+        guard process == nil else { return }
+        guard manifest != nil else {
+            problem = "Import the hooks package in Settings → Text Hooks first."
+            return
+        }
+        if let problem = Self.verify(Self.helper) {
+            self.problem = problem
+            return
+        }
+        var bytes = [UInt8](repeating: 0, count: 24)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
+        token = bytes.map { String(format: "%02x", $0) }.joined()
+        try? FileManager.default.createDirectory(at: Self.dataDirectory, withIntermediateDirectories: true)
+
+        let process = Process()
+        process.executableURL = Self.helper
+        process.arguments = ["--package", Self.packageDirectory.path, "--data", Self.dataDirectory.path] + (vm.map { ["--vm", $0] } ?? [])
+        process.environment = ["MACPOPUP_HOOKS_TOKEN": token]
+        // The helper ends when this closes (also when MacPopup quits).
+        let input = Pipe()
+        let output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        // Its log (which never has the tokens), the last run's.
+        let logURL = Self.dataDirectory.appendingPathComponent("helper.log")
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        process.standardError = (try? FileHandle(forWritingTo: logURL)) ?? FileHandle.nullDevice
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let port = (object["port"] as? NSNumber)?.uint16Value else { return }
+            Task { @MainActor in self?.connect(port: port, for: process) }
+        }
+        process.terminationHandler = { [weak self] ended in
+            Task { @MainActor in self?.ended(ended) }
+        }
+        do {
+            try process.run()
+        } catch {
+            problem = "Couldn’t start the hooks helper: \(error.localizedDescription)"
+            return
+        }
+        DebugLog.note("hooks: helper started (package \(manifest?.version ?? "?"), VM \(vm ?? "running"))")
+        self.process = process
+        self.input = input
+        self.vm = vm
+        isRunning = true
+        problem = nil
+        onChange()
+    }
+
+    /// The helper started again (after its setup failed).
+    func restart() {
+        stop()
+        problem = nil
+        start(vm: vm)
+    }
+
+    func stop() {
+        guard let process else { return }
+        DebugLog.note("hooks: helper stopped")
+        input?.fileHandleForWriting.closeFile()
+        // In case it doesn't end by itself.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if process.isRunning { process.terminate() } }
+        forget()
+    }
+
+    private func ended(_ ended: Process) {
+        guard ended === process else { return }
+        DebugLog.note("hooks: helper ended (status \(ended.terminationStatus))")
+        forget()
+        problem = "The hooks helper stopped unexpectedly."
+    }
+
+    /// No helper any more.
+    private func forget() {
+        process = nil
+        input = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        port = nil
+        state = nil
+        isRunning = false
+        evaluate("window.__macpopupHooks?.(null)")
+        onChange()
+    }
+
+    /// Stops the helper when nothing needs it: the panel is closed and no game is hooked.
+    private func stopIfIdle() {
+        if !isPanelOpen, hookedGame == nil { stop() }
+    }
+
+    private func connect(port: UInt16, for process: Process) {
+        guard process === self.process, let url = URL(string: "ws://127.0.0.1:\(port)") else { return }
+        self.port = port
+        let socket = URLSession.shared.webSocketTask(with: url, protocols: ["macpopup-hooks.\(token)"])
+        self.socket = socket
+        socket.resume()
+        receive(socket)
+        pageReady()
+    }
+
+    /// Tells the overlay's page where the lines are (again after it reloaded).
+    func pageReady() {
+        guard let port, let data = try? JSONSerialization.data(withJSONObject: ["url": "ws://127.0.0.1:\(port)", "protocol": "macpopup-hooks.\(token)"]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluate("window.__macpopupHooks?.(\(json))")
+    }
+
+    private func receive(_ socket: URLSessionWebSocketTask) {
+        socket.receive { [weak self] result in
+            Task { @MainActor in
+                guard let self, socket === self.socket else { return }
+                switch result {
+                case .failure:
+                    // The helper ended (see ended), or this connection broke: again in a moment.
+                    try? await Task.sleep(for: .seconds(1))
+                    guard socket === self.socket, let port = self.port, let process = self.process else { return }
+                    self.connect(port: port, for: process)
+                case .success(let message):
+                    if case .string(let text) = message { self.received(text) }
+                    self.receive(socket)
+                }
+            }
+        }
+    }
+
+    private func received(_ text: String) {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let hooks = object["hooks"], let data = try? JSONSerialization.data(withJSONObject: hooks),
+              let state = try? JSONDecoder().decode(State.self, from: data) else { return }
+        let before = self.state
+        self.state = state
+        if before?.game?.state != state.game?.state || before?.setup.state != state.setup.state {
+            DebugLog.note("hooks: setup \(state.setup.state)\(state.setup.message.map { " (\($0))" } ?? ""), "
+                + (state.game.map { "\($0.name) \($0.state)\($0.message.map { " (\($0))" } ?? "")" } ?? "no game"))
+            onChange()
+        }
+        stopIfIdle()
+    }
+
+    func send(_ command: [String: Any]) {
+        guard let socket, let data = try? JSONSerialization.data(withJSONObject: ["hooks": command]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        socket.send(.string(json)) { _ in }
+    }
+
+    func unhook() {
+        send(["cmd": "unhook"])
+    }
+}

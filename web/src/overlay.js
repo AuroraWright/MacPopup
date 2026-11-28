@@ -637,11 +637,15 @@ function rerenderLines() {
 }
 
 // WebSockets (same message format as texthooker-ui: raw text, or JSON with a `sentence` key). A video player's
-// lines (iina-plugin/) also have a `player` key, with their timing and file.
+// lines (iina-plugin/) also have a `player` key, with their timing and file. The text hooks' helper (TextHooks.swift)
+// is one too, with its token as the subprotocol (`protocol`), which reconnects as long as it's there.
 
 class SocketConnection {
-	constructor(url) {
+	constructor(url, { protocol = null, name = null } = {}) {
 		this.url = url;
+		this.protocol = protocol;
+		// What it's called in messages and its icon's tooltip.
+		this.name = name;
 		this.socket = null;
 		this.state = -1;
 		this.closeRequested = false;
@@ -665,7 +669,7 @@ class SocketConnection {
 		this.retrying = retrying;
 		this.setState(0);
 		try {
-			const socket = new WebSocket(this.url);
+			const socket = this.protocol ? new WebSocket(this.url, [this.protocol]) : new WebSocket(this.url);
 			socket.binaryType = 'arraybuffer';
 			socket.onopen = () => {
 				this.wasConnected = true;
@@ -711,9 +715,9 @@ class SocketConnection {
 	onClose(socket) {
 		if (socket !== this.socket) return;
 		const settings = getSettings();
-		const reconnects = matchesWebsocketLines(settings) || settings.continuousReconnect;
+		const reconnects = this === hooksSocket || matchesWebsocketLines(settings) || settings.continuousReconnect;
 		if (!this.closeRequested && settings.showConnectionErrors && (this.wasConnected || !reconnects)) {
-			showToast(this.wasConnected ? `Lost connection to ${this.url}` : `Unable to connect to ${this.url}`);
+			showToast(this.wasConnected ? `Lost connection to ${this.name ?? this.url}` : `Unable to connect to ${this.name ?? this.url}`);
 		}
 		this.wasConnected = false;
 		this.setState(3);
@@ -733,6 +737,8 @@ class SocketConnection {
 		} catch (_) {
 			// Plain text
 		}
+		// The text hooks' state, for the app (TextHooks.swift), not a line.
+		if (message?.hooks && typeof message.hooks === 'object') return;
 		// What an IINA player plays (see subscribe), not a line.
 		if (message?.playing && typeof message.playing === 'object') {
 			if (wantsPlayerStatus()) nativeCall('iinaPlayer', { ...message.playing, socket: this.url }).catch(() => {});
@@ -759,7 +765,7 @@ class SocketConnection {
 		} catch (_) {
 			// Shown as given
 		}
-		el.title = `WebSocket ${address}`;
+		el.title = this.name ?? `WebSocket ${address}`;
 		if (this.state === 0 && !this.retrying) {
 			el.innerHTML = '<span class="animate-ping relative inline-flex rounded-full h-3 w-3 mx-1 bg-primary"></span>';
 			el.classList.remove('text-red-500', 'text-green-700');
@@ -772,6 +778,31 @@ class SocketConnection {
 }
 
 const sockets = new Map();
+/** The text hooks' WebSocket (see window.__macpopupHooks), apart from Settings → WebSockets'. */
+let hooksSocket = null;
+
+/** Settings → WebSockets' and the text hooks'. */
+function allSockets() {
+	return hooksSocket ? [...sockets.values(), hooksSocket] : [...sockets.values()];
+}
+
+/**
+ * The text hooks' helper is running, with its WebSocket for the hooked game's lines (`config`: {url, protocol}), or
+ * not (null). Its connection is shown like the others, but not on the menu bar icon, which has a line of its own for
+ * hooks.
+ */
+window.__macpopupHooks = (config) => {
+	if (hooksSocket && (!config || config.url !== hooksSocket.url || config.protocol !== hooksSocket.protocol)) {
+		hooksSocket.destroy();
+		hooksSocket = null;
+	}
+	if (config && !hooksSocket) {
+		hooksSocket = new SocketConnection(config.url, { protocol: config.protocol, name: 'Text hooks' });
+		hooksSocket.connect();
+	}
+	syncSockets();
+	updateOcrWebsocket();
+};
 
 /** Settings → IINA Integration → "Transcribe videos without subtitles". */
 function wantsPlayerStatus() {
@@ -821,6 +852,10 @@ function syncSockets() {
 		// overlay, which hides the buttons for reconnecting.
 		const settings = getSettings();
 		if (settings.ocrMode && matchesWebsocketLines(settings) && socket.state === 3 && socket.retryTimer === null) socket.connect();
+	}
+	if (hooksSocket) {
+		hooksSocket.render();
+		container.append(hooksSocket.element);
 	}
 	reportConnectedSockets();
 }
@@ -2218,7 +2253,7 @@ window.__macpopupOcr = (message) => {
 // for changes all the time.
 function updateOcrWebsocket() {
 	const settings = getSettings();
-	const connected = matchesWebsocketLines(settings) && !state.paused && [...sockets.values()].some((socket) => socket.state === 1);
+	const connected = matchesWebsocketLines(settings) && !state.paused && allSockets().some((socket) => socket.state === 1);
 	if (connected === ocr.websocketConnected) return;
 	ocr.websocketConnected = connected;
 	nativeCall('ocr', { action: 'websocket', connected }).catch(() => {});

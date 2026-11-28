@@ -18,6 +18,8 @@ struct SettingsActions {
     var loadModels: (ConvertedModelsKind) -> Void
     var removeModels: (ConvertedModelsKind) -> Void
     var clearTranscripts: () -> Void
+    var importHooks: () -> Void
+    var removeHooks: () -> Void
 }
 
 /// Settings' sidebar: the sections, and Import, Export and Reset All at its foot. In the window's split view (see
@@ -483,6 +485,12 @@ private struct FieldRow: View {
             } label: {
                 FieldLabel(field: field)
             }
+        case .hooksPackage:
+            LabeledContent {
+                HooksPackageControl(importPackage: actions.importHooks, remove: actions.removeHooks)
+            } label: {
+                FieldLabel(field: field)
+            }
         case .ankiField:
             AnkiFieldPicker(name: value as? String ?? "", settings: model.values) { model.set(field.key, $0) } label: {
                 FieldLabel(field: field)
@@ -791,6 +799,31 @@ private struct ConvertedModelsControl: View {
         HStack(spacing: 4) {
             ProgressView().controlSize(.small)
             Text("Working…")
+        }
+    }
+}
+
+/// The hooks package's version, with buttons to import and remove it.
+private struct HooksPackageControl: View {
+    let importPackage: () -> Void
+    let remove: () -> Void
+    @ObservedObject private var hooks = TextHooks.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if hooks.busy {
+                HStack(spacing: 4) {
+                    ProgressView().controlSize(.small)
+                    Text("Working…")
+                }
+            } else if let manifest = hooks.manifest {
+                Label("Version \(manifest.version)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    .help(manifest.lunaTranslator.isEmpty ? "" : "With LunaTranslator \(manifest.lunaTranslator)’s LunaHook")
+            } else {
+                Label("Not imported", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            }
+            Button("Import…", action: importPackage).disabled(hooks.busy)
+            Button("Remove", action: remove).disabled(hooks.busy || hooks.manifest == nil)
         }
     }
 }

@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
     private var toggleItem: NSMenuItem!
     private var ocrItem: NSMenuItem!
     private var moveItem: NSMenuItem!
+    private var hookItem: NSMenuItem!
+    private var unhookItem: NSMenuItem!
+    private let hookPanel = HookPanelController()
     /// The status lines at the top of the menu (see updateStatusIcon).
     private var statusLines: [NSMenuItem] = []
     private var ocr: OCRController!
@@ -67,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         }
         yomitanAPI = .shared
         yomitanAPI.onChange = { [weak self] in self?.updateStatusIcon() }
+        TextHooks.shared.evaluate = { [weak self] in self?.overlay.evaluate($0) }
+        TextHooks.shared.onChange = { [weak self] in self?.updateStatusIcon() }
         SavedLines.shared.onReplace = { [weak self] lines in
             let shown = lines.map { ["text": $0.text, "time": $0.time.timeIntervalSince1970 * 1000] }
             guard let data = try? JSONSerialization.data(withJSONObject: shown), let json = String(data: data, encoding: .utf8) else { return }
@@ -130,6 +135,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         moveItem = NSMenuItem(title: "Move to Next Display", action: #selector(moveToNextDisplay), keyEquivalent: "")
         menu.addItem(moveItem)
         menu.addItem(NSMenuItem(title: "Select Captured Window…", action: #selector(selectOCRWindow), keyEquivalent: ""))
+        // With the hooks package (Settings → Text Hooks).
+        hookItem = NSMenuItem(title: "Select Hook…", action: #selector(selectHook), keyEquivalent: "")
+        menu.addItem(hookItem)
+        unhookItem = NSMenuItem(title: "Unhook", action: #selector(unhook), keyEquivalent: "")
+        menu.addItem(unhookItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Reload", action: #selector(reload), keyEquivalent: "r"))
@@ -150,6 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         // Hidden when it would do nothing: with one display, or while the OCR overlay keeps the overlay on the
         // display of the window it reads.
         moveItem.isHidden = NSScreen.screens.count < 2 || overlay.preferredScreen != nil
+        // Hooking starts from the captured window (see HookTarget); while a game is hooked, Unhook ends it.
+        let hooks = TextHooks.shared
+        hookItem.isHidden = hooks.manifest == nil
+        hookItem.action = OCRController.savedWindow() != nil || hooks.isRunning ? #selector(selectHook) : nil
+        unhookItem.isHidden = hooks.hookedGame == nil
+        unhookItem.title = hooks.hookedGame.map { "Unhook \($0.name)" } ?? "Unhook"
     }
 
     @objc private func toggleOverlay() {
@@ -189,6 +205,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         ocr.selectWindow()
     }
 
+    @objc private func selectHook() {
+        hookPanel.show(above: overlay.panel.level)
+    }
+
+    @objc private func unhook() {
+        TextHooks.shared.unhook()
+    }
+
     @objc private func showSettings() {
         openSettings()
     }
@@ -220,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         if body["action"] as? String == "ready" {
             overlay.pageReady()
             audioTranscriber.pageReady()
+            TextHooks.shared.pageReady()
         }
         return ocr.handle(body)
     }
@@ -366,11 +391,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
             yomitanUnreachable = true
         }
         let websocketLines = connected ? connectedWebsockets.map { "WebSocket: \($0) connected" } : ["No WebSocket connected"]
+        let hooksStatus = Self.hooksStatus()
 
-        // Lines that can't be chosen: the Yomitan API's, then one for each WebSocket.
+        // Lines that can't be chosen: the Yomitan API's, then one for each WebSocket, then the text hooks'.
         if let menu = statusItem.menu {
             for item in statusLines { menu.removeItem(item) }
-            statusLines = ([yomitanStatus] + websocketLines).map { title in
+            statusLines = ([yomitanStatus] + websocketLines + (hooksStatus.map { [$0] } ?? [])).map { title in
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.isEnabled = false
                 return item
@@ -384,7 +410,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         let websocketStatus = connected
             ? (connectedWebsockets.count > 1 ? "WebSockets: " : "WebSocket: ") + connectedWebsockets.joined(separator: ", ") + " connected"
             : "No WebSocket connected"
-        button.toolTip = "MacPopup\n\(yomitanStatus)\n\(websocketStatus)"
+        button.toolTip = "MacPopup\n\(yomitanStatus)\n\(websocketStatus)" + (hooksStatus.map { "\n\($0)" } ?? "")
+    }
+
+    /// The text hooks' status line, while their helper runs.
+    private static func hooksStatus() -> String? {
+        let hooks = TextHooks.shared
+        guard hooks.isRunning else { return nil }
+        guard let state = hooks.state else { return "Hooks: starting" }
+        if let game = state.game, game.state != "ended" {
+            let mode = game.mode == "luna" ? "LunaHook" : game.mode
+            switch game.state {
+            case "connected": return "Hooks: \(game.name) (\(mode)) hooked"
+            case "failed": return "Hooks: couldn’t hook \(game.name)"
+            case "elevating": return "Hooks: \(game.name) (\(mode)) waiting for Windows’ administrator prompt"
+            default: return "Hooks: hooking \(game.name) (\(mode))"
+            }
+        }
+        switch state.setup.state {
+        case "connected": return "Hooks: connected to \(state.setup.vm ?? "Windows")"
+        case "failed", "waiting":
+            let message = state.setup.message ?? "Waiting for Windows"
+            return "Hooks: " + message.prefix(1).lowercased() + message.dropFirst()
+        default: return "Hooks: starting"
+        }
     }
 
     private static func statusIcon(filled: Bool, warning: Bool, dot: Bool) -> NSImage? {

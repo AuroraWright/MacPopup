@@ -282,6 +282,33 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             host.pressSentenceAudioShortcut(note: (body["note"] as? NSNumber)?.int64Value)
             return nil
+        case "debugHooks":
+            // Development hook, only available together with MACPOPUP_TEST_SCRIPT: the text hooks' helper started as
+            // Select Hook… does (kept running as if its panel were open), a command sent to it, or it stopped; the
+            // reply is what TextHooks knows.
+            guard DevelopmentEnvironment["MACPOPUP_TEST_SCRIPT"] != nil else { throw AppError("Unavailable") }
+            let hooks = TextHooks.shared
+            switch body["action"] as? String {
+            case "start":
+                hooks.isPanelOpen = true
+                hooks.start(vm: nil)
+            case "send":
+                hooks.send(body["command"] as? [String: Any] ?? [:])
+            case "stop":
+                hooks.isPanelOpen = false
+                hooks.stop()
+            default:
+                break
+            }
+            let state = hooks.state
+            var reply: [String: Any] = ["running": hooks.isRunning]
+            reply["problem"] = hooks.problem ?? NSNull()
+            reply["setup"] = state?.setup.state ?? NSNull()
+            reply["game"] = state?.game?.state ?? NSNull()
+            reply["programs"] = state?.programs.map(\.name) ?? []
+            let threads: [[String: Any]] = state?.threads.map { ["key": $0.key, "order": $0.order ?? -1] } ?? []
+            reply["threads"] = threads
+            return reply
         case "websockets":
             host?.setConnectedWebsockets(body["connected"] as? [String] ?? [])
             return nil
