@@ -6,6 +6,7 @@ import WebKit
 @MainActor
 protocol BridgeHost: AnyObject {
     func setHitRects(_ rects: [CGRect])
+    func setOverlayDrawing(_ drawing: Bool)
     func openSettings()
     func ocrMessage(_ body: [String: Any]) -> Bool
     func overlayDisplayID() -> CGDirectDisplayID?
@@ -45,6 +46,8 @@ protocol BridgeHost: AnyObject {
     func reportYomitanAPIRequest(succeeded: Bool)
     func setHotkeys(_ combinations: [KeyCombination]) -> [Bool]
     var overlayIgnoresMouseEvents: Bool { get }
+    /// Whether the overlay's panel shows what the page draws (see OverlayController.setDrawing).
+    var overlayDrawing: Bool { get }
 }
 
 /// JS -> native calls. Web code uses `window.webkit.messageHandlers.native.postMessage({cmd, ...})`,
@@ -107,6 +110,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
                               width: values[2].doubleValue, height: values[3].doubleValue)
             }
             host?.setHitRects(rects)
+            return nil
+        case "setDrawing":
+            host?.setOverlayDrawing(body["drawing"] as? Bool ?? true)
             return nil
         case "screenshot":
             let format = body["format"] as? String ?? "jpeg"
@@ -259,6 +265,11 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
                 shift: body["shift"] as? Bool ?? false
             )
             return ["ignoresMouseEvents": host.overlayIgnoresMouseEvents]
+        case "debugOverlayDrawing":
+            guard DevelopmentEnvironment["MACPOPUP_TEST_SCRIPT"] != nil, let host else {
+                throw AppError("Unavailable")
+            }
+            return host.overlayDrawing
         case "debugGameInput":
             guard DevelopmentEnvironment["MACPOPUP_TEST_SCRIPT"] != nil, let host else {
                 throw AppError("Unavailable")

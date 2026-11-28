@@ -207,6 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         overlay.setHitRects(rects)
     }
 
+    func setOverlayDrawing(_ drawing: Bool) {
+        overlay.setDrawing(drawing)
+    }
+
     func openSettings() {
         settingsWindow.show(above: overlay.panel.level)
     }
@@ -414,6 +418,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
 
     var overlayIgnoresMouseEvents: Bool {
         overlay.panel.ignoresMouseEvents
+    }
+
+    var overlayDrawing: Bool {
+        overlay.panel.alphaValue > 0
     }
 
     func setOverlayVisible(_ visible: Bool) {

@@ -197,6 +197,14 @@ final class OverlayController: NSObject {
         updateMouse(force: true)
     }
 
+    /// While the page draws nothing (see updateDrawing in overlay.js), the panel stays on screen fully transparent, so
+    /// that the system leaves it out when it composites the screen: over a full-screen game, an empty panel made it
+    /// composite at every refresh (over one drawn with Metal, 0.65 W more for the GPU). Ordered out instead, the page
+    /// would count as hidden, its timers slowed to once a second or stopped, though it still finds what's pointed at.
+    func setDrawing(_ drawing: Bool) {
+        panel.alphaValue = drawing ? 1 : 0
+    }
+
     // MARK: Settings
 
     private func applySettings() {

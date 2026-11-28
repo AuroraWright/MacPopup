@@ -58,6 +58,42 @@ function reportHitRects() {
 	});
 }
 
+// Drawing: while the page draws nothing, the host keeps its panel transparent (see OverlayController.setDrawing).
+
+let drawing = null;
+let drawingRequest = Promise.resolve();
+let drawingTimer = null;
+
+/** Whether the page draws anything: the text box, a popup (or one about to show), a highlight, a toast, a tooltip or
+ * the OCR overlay's boxes. */
+function drawsSomething() {
+	return !box.hidden || popupManager.showing > 0 || popupManager.visiblePopups().length > 0
+		|| !!document.querySelector('.highlight-boxes > *, #ocr-toast:not([hidden]), .macpopup-tooltip:not([hidden]), #ocr-layer.show-boxes:not([hidden])');
+}
+
+/**
+ * Tells the host when the page starts drawing something, and a second after it last drew anything (moving from word to
+ * word closes a popup and opens the next). Resolves once the host shows what's drawn.
+ */
+function updateDrawing() {
+	clearTimeout(drawingTimer);
+	if (drawsSomething()) return setDrawing(true);
+	if (drawing !== false) {
+		drawingTimer = setTimeout(() => {
+			if (!drawsSomething()) void setDrawing(false);
+		}, 1000);
+	}
+	return drawingRequest;
+}
+
+function setDrawing(value) {
+	if (drawing !== value) {
+		drawing = value;
+		drawingRequest = nativeCall('setDrawing', { drawing: value }).catch(() => {});
+	}
+	return drawingRequest;
+}
+
 // Toast
 
 let toastTimer = null;
@@ -874,6 +910,8 @@ class PopupManager {
 		this.popups = [];
 		/** How many times each depth's popup was closed, so a show still waiting then doesn't open it afterwards. */
 		this.closes = [];
+		/** How many popups wait for the host to show what's drawn (see updateDrawing). */
+		this.showing = 0;
 		this.cardFormats = null;
 		this.cardFormatsTime = 0;
 	}
@@ -957,9 +995,18 @@ class PopupManager {
 		const scale = settings.popupScalingFactor;
 		const frameWidth = popup.size?.width ?? settings.popupWidth * scale;
 		const frameHeight = popup.size?.height ?? settings.popupHeight * scale;
-		// Popups stay below the menu bar.
-		const menuBarHeight = await nativeCall('menuBarHeight').catch(() => 0);
-		if ((this.closes[depth] ?? 0) !== closes) return;
+		// Popups stay below the menu bar. Shown once the host shows what the page draws.
+		this.showing++;
+		let menuBarHeight;
+		try {
+			[menuBarHeight] = await Promise.all([nativeCall('menuBarHeight').catch(() => 0), updateDrawing()]);
+		} finally {
+			this.showing--;
+		}
+		if ((this.closes[depth] ?? 0) !== closes) {
+			void updateDrawing();
+			return;
+		}
 		const viewport = { left: 0, top: menuBarHeight, right: window.innerWidth, bottom: window.innerHeight };
 		const position = getPopupPosition(sourceRects, verticalText, viewport, { frameWidth, frameHeight, scale }, settings);
 
@@ -1025,6 +1072,7 @@ class PopupManager {
 		logEvent('popup closed', { depth });
 		popup.visible = false;
 		popup.iframe.style.visibility = '';
+		void updateDrawing();
 		popup.api?.stopAudio();
 		popup.api?.closeMenus();
 		popup.api?.clearScan();
@@ -2982,7 +3030,16 @@ async function main() {
 		if (!box.classList.contains('dragging')) applyBoxRect(getSettings().boxRect ?? defaultBoxRect());
 	}).observe(boxButtons);
 
+	// The box, the OCR overlay's boxes, toasts, tooltips and highlights coming and going (popups tell it themselves, see
+	// PopupManager.show and hide).
+	const drawn = new MutationObserver(() => void updateDrawing());
+	for (const element of [box, $('#ocr-layer'), $('#ocr-toast'), tooltip.node]) {
+		drawn.observe(element, { attributes: true, attributeFilter: ['hidden', 'class'] });
+	}
+	for (const { layer } of highlightBoxes) drawn.observe(layer, { childList: true });
+
 	applySettings(settings);
+	void updateDrawing();
 	prependLines(saved ?? []);
 	// Also when there are none: the host may still have the lines from before a reload.
 	sendLines();
