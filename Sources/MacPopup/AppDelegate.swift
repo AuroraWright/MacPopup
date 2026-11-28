@@ -424,8 +424,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         guard let state = hooks.state else { return "Hooks: starting" }
         // (Windows' helper away: the game's lines can't come.)
         if let game = state.game, game.state != "ended", state.setup.state == "connected" {
-            let mode = game.mode == "luna" ? "LunaHook" : game.mode
+            let mode = game.mode == "luna" ? "LunaHook" : "Agent"
             switch game.state {
+            case "attaching" where game.approval == true: return "Hooks: \(game.name) (\(mode)) waiting for Developer Tools Access"
             case "connected": return "Hooks: \(game.name) (\(mode)) hooked"
             case "failed": return "Hooks: couldn’t hook \(game.name)"
             case "elevating": return "Hooks: \(game.name) (\(mode)) waiting for Windows’ administrator prompt"
@@ -433,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
             }
         }
         switch state.setup.state {
+        case "connected" where state.setup.mac == true: return "Hooks: choose a script for \(state.mac?.name ?? "the app")"
         case "connected": return "Hooks: connected to \(state.setup.vm ?? "Windows")"
         case "failed", "waiting":
             let message = state.setup.message ?? "Waiting for Windows"

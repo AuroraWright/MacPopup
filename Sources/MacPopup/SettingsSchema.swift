@@ -84,6 +84,9 @@ struct SettingsField: Identifiable {
         case hooksPackage
         /// A button to save the Windows helper as a zip, for setting it up by hand (not a setting).
         case hooksWindowsHelper
+        /// Agent's scripts folder: '' for those downloaded from their repository (with a button to update them), or a
+        /// folder chosen.
+        case hooksAgentScripts
     }
 
     enum ConnectionTest {
@@ -351,11 +354,15 @@ enum SettingsSchema {
             ]),
             SettingsSection(
                 title: "Text Hooks", symbol: "link",
-                description: "Reads text directly from games in Parallels’ Windows virtual machine with LunaTranslator’s LunaHook, like a text hooker sending to a WebSocket. Choose the game and its text in Select Hook… in the menu bar, after selecting the game’s window as the captured window.",
+                description: "Reads text directly from games, like a text hooker sending to a WebSocket: in Parallels’ Windows virtual machine with LunaTranslator’s LunaHook, and on this Mac with Agent’s scripts. Choose the game and its text in Select Hook… in the menu bar, after selecting the game’s window as the captured window.",
                 fields: [
                     SettingsField(
                         "hooksPackage", "Hooks package", .hooksPackage,
                         hint: "Import MacPopupHooks.zip from MacPopup’s GitHub releases. Its helper in Windows starts by itself with Parallels Desktop Pro or Business, or is opened in Windows with Standard."
+                    ),
+                    SettingsField(
+                        "hooksAgentScripts", "Agent scripts", .hooksAgentScripts,
+                        hint: "Agent’s scripts, for hooking apps on this Mac: downloaded from their repository (github.com/0xDC00/scripts) with the hooks package, and again with Update Scripts. Or choose a folder of your own, such as the scripts folder of Agent’s data."
                     ),
                     SettingsField(
                         "hooksManualSetup", "Open the Windows helper by hand", .checkbox,

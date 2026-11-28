@@ -498,6 +498,12 @@ private struct FieldRow: View {
             } label: {
                 FieldLabel(field: field)
             }
+        case .hooksAgentScripts:
+            LabeledContent {
+                HooksScriptsControl(path: value as? String ?? "") { model.set(field.key, $0) }
+            } label: {
+                FieldLabel(field: field)
+            }
         case .ankiField:
             AnkiFieldPicker(name: value as? String ?? "", settings: model.values) { model.set(field.key, $0) } label: {
                 FieldLabel(field: field)
@@ -831,6 +837,68 @@ private struct HooksPackageControl: View {
             }
             Button("Import…", action: importPackage).disabled(hooks.busy)
             Button("Remove", action: remove).disabled(hooks.busy || hooks.manifest == nil)
+        }
+    }
+}
+
+/// Agent's scripts: those downloaded (when, with Update Scripts), or the folder chosen instead (its name, the whole
+/// path in the tooltip, orange when it's gone), Choose… and a button back to those downloaded.
+private struct HooksScriptsControl: View {
+    let path: String
+    let set: (String) -> Void
+    @ObservedObject private var hooks = TextHooks.shared
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                if !path.isEmpty {
+                    Label((path as NSString).lastPathComponent, systemImage: "folder")
+                        .foregroundStyle(FileManager.default.fileExists(atPath: path) ? .primary : Color.orange)
+                        .help(path)
+                } else if hooks.scriptsUpdating {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text("Downloading…")
+                    }
+                } else if let scripts = hooks.scripts {
+                    Label(scripts.date.map { "Downloaded, from \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
+                          systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .help("Commit \(scripts.commit.prefix(7)) of github.com/\(TextHooks.scriptsRepository)")
+                } else {
+                    Label("Not downloaded", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                }
+                if path.isEmpty {
+                    Button(hooks.scripts == nil ? "Download Scripts" : "Update Scripts") {
+                        Task { await hooks.updateScripts() }
+                    }
+                    .disabled(hooks.scriptsUpdating)
+                }
+                Button("Choose…", action: choose)
+                if !path.isEmpty {
+                    Button("Use Downloaded") { set("") }
+                }
+            }
+            if path.isEmpty, let message = hooks.scriptsMessage {
+                Text(message).font(.caption).foregroundStyle(hooks.scripts == nil || message.hasPrefix("Couldn") ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path) }
+        let done = { (response: NSApplication.ModalResponse) in
+            if response == .OK, let url = panel.url { set(url.path) }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            done(panel.runModal())
         }
     }
 }

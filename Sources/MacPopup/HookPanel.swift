@@ -3,7 +3,8 @@ import PauseHelperInterface
 import SwiftUI
 
 /// What Select Hook… hooks, from the captured window: a Windows program in Parallels' VM window (picked from its
-/// programs), or in Coherence mode the window's own program, whose exe Parallels' app for it names.
+/// programs), in Coherence mode the window's own program, whose exe Parallels' app for it names, or else the Mac app
+/// itself (with an Agent script).
 struct HookTarget {
     enum Kind {
         case vmWindow, coherence, macApp
@@ -11,6 +12,8 @@ struct HookTarget {
 
     var kind: Kind
     var title: String
+    /// The window's app on this Mac.
+    var pid: pid_t
     /// The VM, by name or uuid (the running one when nil).
     var vm: String?
     /// For Coherence, the program's exe in Windows.
@@ -24,14 +27,14 @@ struct HookTarget {
         if PauseHelper.isParallelsWinApp(bundleID: bundleID) {
             let info = app?.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary }
             // com.parallels.winapp.<program>.<VM's uuid>
-            return HookTarget(kind: .coherence, title: window.title, vm: bundleID.split(separator: ".").last.map(String.init),
+            return HookTarget(kind: .coherence, title: window.title, pid: window.ownerPID, vm: bundleID.split(separator: ".").last.map(String.init),
                               exePath: info?["CFBundleGetInfoString"] as? String)
         }
         if bundleID == "com.parallels.desktop.console" {
             // The VM window's title is the VM's name.
-            return HookTarget(kind: .vmWindow, title: window.title, vm: window.title.isEmpty ? nil : window.title)
+            return HookTarget(kind: .vmWindow, title: window.title, pid: window.ownerPID, vm: window.title.isEmpty ? nil : window.title)
         }
-        return HookTarget(kind: .macApp, title: window.title)
+        return HookTarget(kind: .macApp, title: window.title, pid: window.ownerPID)
     }
 }
 
@@ -45,7 +48,7 @@ final class HookPanelController: NSObject, NSWindowDelegate {
     func show(above level: NSWindow.Level) {
         let target = HookTarget.current()
         let hooks = TextHooks.shared
-        if target?.kind != .macApp, hooks.manifest != nil { hooks.start(vm: target?.vm) }
+        if let target, hooks.manifest != nil { hooks.start(target.kind == .macApp ? .mac(target.pid) : .vm(target.vm)) }
         hooks.isPanelOpen = true
         if window == nil {
             let panel = NSPanel(
@@ -80,6 +83,8 @@ private struct HookView: View {
     @State private var selection: Int?
     @State private var showAll = false
     @State private var hookCode = ""
+    @State private var scriptSearch = ""
+    @State private var script: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -112,7 +117,11 @@ private struct HookView: View {
                     if let game = state.game {
                         Text("\(game.name) is no longer hooked\(game.message.map { ": \($0)" } ?? "").").foregroundStyle(.secondary)
                     }
-                    programs(state)
+                    if let app = state.mac {
+                        scripts(state, app)
+                    } else {
+                        programs(state)
+                    }
                 }
             } else {
                 HStack(spacing: 6) {
@@ -129,8 +138,7 @@ private struct HookView: View {
     private var unsupported: String? {
         guard hooks.manifest != nil else { return "Import the hooks package in Settings → Text Hooks first." }
         switch target?.kind {
-        case nil: return "Select the captured window first: Parallels’ window, or a Windows program’s in Coherence."
-        case .macApp: return "Only Windows programs in Parallels can be hooked for now."
+        case nil: return "Select the captured window first: the game’s, a Mac app’s, Parallels’ window, or a Windows program’s in Coherence."
         default: return nil
         }
     }
@@ -229,6 +237,49 @@ private struct HookView: View {
         }
     }
 
+    // MARK: Choosing the script (an app on this Mac)
+
+    /// The scripts matching the search (by name or file), the one chosen before first.
+    private func shown(_ scripts: [TextHooks.State.Script], chosen: String?) -> [TextHooks.State.Script] {
+        let words = scriptSearch.split(separator: " ")
+        let matching = scripts.filter { script in
+            words.allSatisfy { script.name.localizedCaseInsensitiveContains($0) || script.file.localizedCaseInsensitiveContains($0) }
+        }
+        guard let chosen, let first = matching.firstIndex(where: { $0.file == chosen }) else { return matching }
+        return [matching[first]] + matching.prefix(first) + matching.suffix(from: first + 1)
+    }
+
+    @ViewBuilder private func scripts(_ state: TextHooks.State, _ app: TextHooks.State.MacApp) -> some View {
+        let all = state.scripts ?? []
+        let scripts = shown(all, chosen: app.script)
+        Text("\(app.name): Agent script").font(.headline)
+        TextField("Search the scripts (\(all.count))", text: $scriptSearch).textFieldStyle(.roundedBorder)
+        List(scripts, selection: $script) { item in
+            HStack(spacing: 6) {
+                Text(item.name)
+                if item.file == app.script {
+                    Text("Chosen before").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .tag(item.file)
+        }
+        .listStyle(.bordered)
+        .onAppear { if script == nil { script = app.script } }
+        HStack {
+            if all.isEmpty {
+                Text("No Agent scripts: download them in Settings → Text Hooks → Agent scripts.").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Settings…") { openSettings("Text Hooks") }
+            Button("Hook") {
+                guard let script else { return }
+                hooks.send(["cmd": "hook", "mode": "agent", "script": script])
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!all.contains { $0.file == script })
+        }
+    }
+
     // MARK: The hooked game
 
     @ViewBuilder private func hooked(_ game: TextHooks.State.Game, _ state: TextHooks.State) -> some View {
@@ -239,11 +290,16 @@ private struct HookView: View {
             }
             Spacer()
             Button(game.state == "failed" ? "Choose Another" : "Unhook") {
-                if game.state == "failed" { hooks.send(["cmd": "programs"]) }
+                if game.state == "failed" { hooks.send(["cmd": game.mode == "agent" ? "scripts" : "programs"]) }
                 hooks.unhook()
             }
         }
-        if game.state == "connected" {
+        if game.mode == "agent" {
+            if let file = game.script {
+                Text("Script: \(state.scripts?.first { $0.file == file }?.name ?? file)").font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+        } else if game.state == "connected" {
             threads(state)
             HStack {
                 TextField("Hook code (H-code), for games LunaHook doesn’t find text in", text: $hookCode)
@@ -258,6 +314,12 @@ private struct HookView: View {
 
     private func status(_ game: TextHooks.State.Game, _ state: TextHooks.State) -> Text {
         switch game.state {
+        case "attaching" where game.approval == true:
+            Text("Confirm Developer Tools Access in macOS: it asks for an administrator’s name and password, once every 10 hours.")
+        case "attaching": Text("Attaching to the app…")
+        case "failed" where game.mode == "agent": Text(game.message ?? "Couldn’t hook the app.")
+        case _ where game.mode == "agent":
+            Text(game.text == true ? "Hooked: the script’s lines go to MacPopup." : "Hooked: play until the game shows text.")
         case "injecting": Text("Loading LunaHook into the game…")
         case "elevating": Text("The game runs as administrator: confirm the prompt in Windows.")
         case "failed": Text(game.message ?? "Couldn’t hook the game.")

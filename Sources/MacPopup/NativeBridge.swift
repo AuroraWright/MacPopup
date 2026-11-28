@@ -291,12 +291,18 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             switch body["action"] as? String {
             case "start":
                 hooks.isPanelOpen = true
-                hooks.start(vm: nil)
+                hooks.start(.vm(nil))
+            case "mac":
+                // For an app on this Mac (MacPopup itself unless a pid is given), as with a Mac app's window captured.
+                hooks.isPanelOpen = true
+                hooks.start(.mac((body["pid"] as? NSNumber)?.int32Value ?? getpid()))
             case "send":
                 hooks.send(body["command"] as? [String: Any] ?? [:])
             case "stop":
                 hooks.isPanelOpen = false
                 hooks.stop()
+            case "updateScripts":
+                await hooks.updateScripts()
             case "export":
                 // Beside the data folder (the run folder).
                 try await hooks.exportWindowsHelper(to: TextHooks.dataDirectory.deletingLastPathComponent().appendingPathComponent("export.zip"))
@@ -312,6 +318,12 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             reply["outdated"] = state?.setup.outdated ?? NSNull()
             reply["game"] = state?.game?.state ?? NSNull()
             reply["programs"] = state?.programs.map(\.name) ?? []
+            reply["mac"] = state?.mac.map { ["name": $0.name, "script": $0.script ?? NSNull()] as [String: Any] } ?? NSNull()
+            reply["scripts"] = state?.scripts?.map(\.file) ?? []
+            reply["approval"] = state?.game?.approval ?? NSNull()
+            reply["agentScripts"] = hooks.scripts?.commit ?? NSNull()
+            reply["scriptsMessage"] = hooks.scriptsMessage ?? NSNull()
+            reply["scriptsLoader"] = FileManager.default.fileExists(atPath: TextHooks.scriptsDirectory.appendingPathComponent("libLoader.js").path)
             let threads: [[String: Any]] = state?.threads.map { ["key": $0.key, "order": $0.order ?? -1] } ?? []
             reply["threads"] = threads
             return reply

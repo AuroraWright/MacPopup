@@ -4,7 +4,8 @@ import Security
 
 /// Text hooks for games (Select Hook… in the menu bar): the hooks package, a zip published on its own and imported in
 /// Settings → Text Hooks (made by scripts/build-hooks.sh), holds a helper, macpopup-hooks (hooks/mac), which hooks games
-/// in Parallels' Windows VM through its own helper there. It runs only while hooking can happen: from Select Hook…
+/// in Parallels' Windows VM through its own helper there, or apps on this Mac with Agent's scripts (through Frida). It
+/// runs only while hooking can happen: from Select Hook…
 /// until nothing is hooked (Unhook, the game quit, or the panel closed without hooking).
 ///
 /// The helper serves a WebSocket on localhost, for clients giving its token as their subprotocol: the overlay's page
@@ -21,6 +22,20 @@ final class TextHooks: ObservableObject {
         var lunaTranslator: String
     }
 
+    /// Agent's scripts as downloaded: the repository's commit, and when it was made.
+    struct Scripts: Codable {
+        var commit: String
+        var date: Date?
+    }
+
+    /// What the helper is started for.
+    enum Mode: Equatable {
+        /// Games in the Parallels VM (by name or uuid; the running one when nil).
+        case vm(String?)
+        /// An app on this Mac, by pid, with Agent's scripts.
+        case mac(pid_t)
+    }
+
     /// What the helper is doing (see Hooks.swift in hooks/mac).
     struct State: Decodable {
         struct Setup: Decodable {
@@ -34,6 +49,23 @@ final class TextHooks: ObservableObject {
             var quit: Bool?
             /// In manual mode, the helper in Windows is from another hooks package.
             var outdated: Bool?
+            /// For an app on this Mac: no VM.
+            var mac: Bool?
+        }
+
+        /// The app on this Mac to hook, with the script chosen for it before.
+        struct MacApp: Decodable {
+            var pid: Int
+            var name: String
+            var path: String
+            var script: String?
+        }
+
+        /// One of Agent's scripts.
+        struct Script: Decodable, Identifiable {
+            var file: String
+            var name: String
+            var id: String { file }
         }
 
         struct Program: Decodable, Identifiable {
@@ -54,10 +86,14 @@ final class TextHooks: ObservableObject {
             var name: String
             var path: String
             var mode: String
-            /// injecting, elevating, connected, failed or ended.
+            /// injecting (LunaHook) or attaching (Agent), elevating, connected, failed or ended.
             var state: String
             var message: String?
             var engine: String?
+            /// Agent's: the script's file, whether macOS asks for Developer Tools Access, whether a line came.
+            var script: String?
+            var approval: Bool?
+            var text: Bool?
         }
 
         struct TextThread: Decodable, Identifiable {
@@ -71,6 +107,8 @@ final class TextHooks: ObservableObject {
         }
 
         var setup: Setup
+        var mac: MacApp?
+        var scripts: [Script]?
         var programs: [Program]
         var game: Game?
         var threads: [TextThread]
@@ -85,6 +123,11 @@ final class TextHooks: ObservableObject {
     @Published private(set) var problem: String?
     /// The package is being imported or removed.
     @Published var busy = false
+    /// Agent's scripts downloaded, if they are.
+    @Published private(set) var scripts: Scripts?
+    @Published private(set) var scriptsUpdating = false
+    /// Why the last download of the scripts failed, or that they were up to date already.
+    @Published private(set) var scriptsMessage: String?
     /// The Select Hook panel is open: the helper keeps running while it is, hooked or not.
     var isPanelOpen = false {
         didSet { stopIfIdle() }
@@ -100,11 +143,12 @@ final class TextHooks: ObservableObject {
     private var token = ""
     private var port: UInt16?
     private var socket: URLSessionWebSocketTask?
-    /// The VM the helper was started for.
-    private var vm: String?
+    /// What the helper was started for.
+    private(set) var mode: Mode?
 
     private init() {
         manifest = Self.readManifest(at: Self.packageDirectory)
+        scripts = Self.readScripts()
     }
 
     /// Where the package and the games' choices are kept: Application Support/MacPopup, or MACPOPUP_HOOKS_DIRECTORY
@@ -115,8 +159,13 @@ final class TextHooks: ObservableObject {
     }
 
     static var packageDirectory: URL { base.appendingPathComponent("Hooks", isDirectory: true) }
-    /// games.json and the VM's token (kept when the package is replaced).
+    /// games.json, the VM's token and Agent's scripts (kept when the package is replaced).
     static var dataDirectory: URL { base.appendingPathComponent("HooksData", isDirectory: true) }
+    /// Agent's scripts as downloaded (the helper's default), with what they are in agent-scripts.json beside them.
+    static var scriptsDirectory: URL { dataDirectory.appendingPathComponent("AgentScripts", isDirectory: true) }
+    private static var scriptsFile: URL { dataDirectory.appendingPathComponent("agent-scripts.json") }
+    /// Agent's scripts' repository (MIT), on GitHub.
+    static let scriptsRepository = "0xDC00/scripts"
     private static var helper: URL { packageDirectory.appendingPathComponent("macpopup-hooks") }
 
     /// A game is hooked (or being hooked).
@@ -170,6 +219,82 @@ final class TextHooks: ObservableObject {
         manifest = Self.readManifest(at: Self.packageDirectory)
         problem = nil
         onChange()
+        // Agent's scripts come from their own repository, the first time with the package.
+        Task { await updateScripts(onlyIfMissing: true) }
+    }
+
+    // MARK: Agent's scripts
+
+    private static func readScripts() -> Scripts? {
+        guard FileManager.default.fileExists(atPath: scriptsDirectory.path), let data = try? Data(contentsOf: scriptsFile) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(Scripts.self, from: data)
+    }
+
+    /// Downloads the latest of Agent's scripts from their repository into scriptsDirectory, unless they're there and
+    /// `onlyIfMissing` (after importing the package). The outcome is in scripts and scriptsMessage.
+    func updateScripts(onlyIfMissing: Bool = false) async {
+        guard !scriptsUpdating, !(onlyIfMissing && scripts != nil) else { return }
+        scriptsUpdating = true
+        scriptsMessage = nil
+        defer { scriptsUpdating = false }
+        do {
+            let latest = try await Self.latestScripts()
+            if latest.commit == scripts?.commit {
+                scriptsMessage = "Already up to date."
+                return
+            }
+            try await Self.downloadScripts(latest)
+            scripts = latest
+            DebugLog.note("hooks: Agent's scripts updated to \(latest.commit)")
+            // A helper running already lists them again.
+            send(["cmd": "scripts"])
+        } catch {
+            scriptsMessage = "Couldn’t download Agent’s scripts: \(error.localizedDescription)"
+        }
+    }
+
+    /// The repository's latest commit.
+    private static func latestScripts() async throws -> Scripts {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(scriptsRepository)/commits/HEAD")!)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let commit = object["sha"] as? String, commit.count == 40 else {
+            throw Failure("GitHub didn’t give the scripts’ latest version (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        let date = ((object["commit"] as? [String: Any])?["committer"] as? [String: Any])?["date"] as? String
+        return Scripts(commit: commit, date: date.flatMap { ISO8601DateFormatter().date(from: $0) })
+    }
+
+    /// The scripts at that commit, in place of those in scriptsDirectory.
+    private static func downloadScripts(_ scripts: Scripts) async throws {
+        let manager = FileManager.default
+        let (download, response) = try await URLSession.shared.download(from: URL(string: "https://codeload.github.com/\(scriptsRepository)/zip/\(scripts.commit)")!)
+        defer { try? manager.removeItem(at: download) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw Failure("GitHub didn’t give the scripts (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        try manager.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let staging = dataDirectory.appendingPathComponent("AgentScripts-\(UUID().uuidString)", isDirectory: true)
+        defer { try? manager.removeItem(at: staging) }
+        try await unzip(download, to: staging)
+        // GitHub's archive has the files in a folder, <repository>-<commit>.
+        let folders = try manager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
+        guard folders.count == 1, let folder = folders.first,
+              manager.fileExists(atPath: folder.appendingPathComponent("libLoader.js").path) else {
+            throw Failure("The download doesn’t hold Agent’s scripts.")
+        }
+        if manager.fileExists(atPath: scriptsDirectory.path) {
+            _ = try manager.replaceItemAt(scriptsDirectory, withItemAt: folder)
+        } else {
+            try manager.moveItem(at: folder, to: scriptsDirectory)
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(scripts).write(to: scriptsFile, options: .atomic)
     }
 
     func removePackage() throws {
@@ -240,9 +365,13 @@ final class TextHooks: ObservableObject {
 
     // MARK: The helper
 
-    /// Starts the helper, for the Parallels VM `vm` (its name or uuid; the running one when nil), if it isn't running.
-    func start(vm: String?) {
-        guard process == nil else { return }
+    /// Starts the helper for games in a VM or an app on this Mac, unless it runs for that already, or a game is hooked
+    /// (which is unhooked first).
+    func start(_ mode: Mode) {
+        if process != nil {
+            guard self.mode != mode, hookedGame == nil else { return }
+            stop()
+        }
         guard manifest != nil else {
             problem = "Import the hooks package in Settings → Text Hooks first."
             return
@@ -258,9 +387,22 @@ final class TextHooks: ObservableObject {
 
         let process = Process()
         process.executableURL = Self.helper
-        process.arguments = ["--package", Self.packageDirectory.path, "--data", Self.dataDirectory.path] + (vm.map { ["--vm", $0] } ?? [])
+        let settings = SettingsStore.shared.dictionary
+        var arguments = ["--package", Self.packageDirectory.path, "--data", Self.dataDirectory.path]
+        switch mode {
+        case .vm(let vm):
+            arguments += vm.map { ["--vm", $0] } ?? []
             // Opened by hand in Windows (Settings → Text Hooks, or MACPOPUP_HOOKS_MANUAL=1 in test runs).
-            + (SettingsStore.shared.dictionary["hooksManualSetup"] as? Bool == true || DevelopmentEnvironment["MACPOPUP_HOOKS_MANUAL"] == "1" ? ["--manual"] : [])
+            if settings["hooksManualSetup"] as? Bool == true || DevelopmentEnvironment["MACPOPUP_HOOKS_MANUAL"] == "1" {
+                arguments.append("--manual")
+            }
+        case .mac(let pid):
+            arguments += ["--mac", String(pid)]
+        }
+        // Agent's scripts: those downloaded unless another folder is chosen (Agent's own, say).
+        let scripts = settings["hooksAgentScripts"] as? String ?? ""
+        arguments += ["--scripts", scripts.isEmpty ? Self.scriptsDirectory.path : scripts]
+        process.arguments = arguments
         process.environment = ["MACPOPUP_HOOKS_TOKEN": token]
         // The helper ends when this closes (also when MacPopup quits).
         let input = Pipe()
@@ -290,10 +432,10 @@ final class TextHooks: ObservableObject {
             problem = "Couldn’t start the hooks helper: \(error.localizedDescription)"
             return
         }
-        DebugLog.note("hooks: helper started (package \(manifest?.version ?? "?"), VM \(vm ?? "running"))")
+        DebugLog.note("hooks: helper started (package \(manifest?.version ?? "?"), \(mode))")
         self.process = process
         self.input = input
-        self.vm = vm
+        self.mode = mode
         isRunning = true
         problem = nil
         onChange()
@@ -301,9 +443,10 @@ final class TextHooks: ObservableObject {
 
     /// The helper started again (after its setup failed).
     func restart() {
+        guard let mode else { return }
         stop()
         problem = nil
-        start(vm: vm)
+        start(mode)
     }
 
     func stop() {

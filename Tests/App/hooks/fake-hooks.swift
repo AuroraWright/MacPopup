@@ -6,8 +6,12 @@
 //                                  is then sent: 「テストの台詞です。」
 //   {"cmd": "select", "threads"}   the selection; the first thread's next line is sent if it's selected
 //   {"cmd": "unhook"}              the game ended
-// Every command is written to hooks-commands.jsonl beside the data folder (the run folder, in tests), for the test to
-// check.
+// With --mac <pid>, an app on this Mac hooked with an Agent script instead:
+//   connected: the app (Test Game), two scripts, Game_B.js chosen before
+//   {"cmd": "hook", "mode": "agent", "script"}   attaching while macOS asks for Developer Tools Access, then hooked
+//                                                after 1 s, and the script's line is sent: 「エージェントの台詞です。」
+// Every command is written to hooks-commands.jsonl beside the data folder (the run folder, in tests), and its arguments
+// to hooks-arguments.json, for the test to check.
 import Foundation
 import Network
 
@@ -15,6 +19,10 @@ var arguments: [String: String] = [:]
 var iterator = CommandLine.arguments.dropFirst().makeIterator()
 while let name = iterator.next(), let value = iterator.next() { arguments[String(name.dropFirst(2))] = value }
 let data = arguments["data"]!
+let runFolder = (data as NSString).deletingLastPathComponent
+FileManager.default.createFile(atPath: runFolder + "/hooks-arguments.json",
+                               contents: try! JSONSerialization.data(withJSONObject: Array(CommandLine.arguments.dropFirst())))
+let macPid = arguments["mac"].flatMap { Int($0) }
 let token = ProcessInfo.processInfo.environment["MACPOPUP_HOOKS_TOKEN"]!
 let queue = DispatchQueue(label: "fake-hooks")
 var connections: [NWConnection] = []
@@ -27,7 +35,19 @@ var selected = ["HQ-8@5C970D:Game.exe ctx=1 ctx2=0"]
 var game: [String: Any]?
 
 func state() -> [String: Any] {
-    [
+    if let macPid {
+        return [
+            "protocol": 1,
+            "setup": ["state": "connected", "vm": NSNull(), "mac": true],
+            "mac": ["pid": macPid, "name": "Test Game", "path": "/Applications/Test Game.app/Contents/MacOS/Test Game", "script": "Game_B.js"],
+            "scripts": [["file": "Game_A.js", "name": "Game A"], ["file": "Game_B.js", "name": "Game B"]],
+            "programs": [],
+            "game": game ?? NSNull(),
+            "threads": [],
+            "hookCodes": [],
+        ]
+    }
+    return [
         "protocol": 1,
         "setup": ["state": "connected", "vm": "Windows 11"],
         "programs": [
@@ -52,7 +72,7 @@ func send(_ object: [String: Any]) {
 
 func command(_ command: [String: Any]) {
     let log = try! JSONSerialization.data(withJSONObject: command, options: [.sortedKeys]) + Data([10])
-    let file = (data as NSString).deletingLastPathComponent + "/hooks-commands.jsonl"
+    let file = runFolder + "/hooks-commands.jsonl"
     if let handle = FileHandle(forWritingAtPath: file) {
         handle.seekToEndOfFile()
         handle.write(log)
@@ -61,6 +81,16 @@ func command(_ command: [String: Any]) {
         FileManager.default.createFile(atPath: file, contents: log)
     }
     switch command["cmd"] as? String {
+    case "hook" where macPid != nil:
+        game = ["pid": macPid!, "name": "Test Game", "path": "/Applications/Test Game.app/Contents/MacOS/Test Game", "mode": "agent",
+                "state": "attaching", "approval": true, "script": command["script"] ?? ""]
+        send(["hooks": state()])
+        queue.asyncAfter(deadline: .now() + 1) {
+            game?["state"] = "connected"
+            game?["approval"] = false
+            send(["hooks": state()])
+            queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「エージェントの台詞です。」", "source": "agent"]) }
+        }
     case "hook":
         game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "luna", "state": "connected", "engine": "_5pb"]
         send(["hooks": state()])

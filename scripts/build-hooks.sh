@@ -2,12 +2,15 @@
 # Builds the hooks package, build/hooks/MacPopupHooks-<version>.zip (the version is hooks/VERSION), which Settings →
 # Text Hooks imports. Usage: scripts/build-hooks.sh
 # The package holds:
-#   macpopup-hooks   the Mac helper (hooks/mac), signed as build.sh signs the app (MACPOPUP_SIGN_IDENTITY or
+#   macpopup-hooks   the Mac helper (hooks/mac, with frida-core from Frida's devkit, checked against its SHA-256),
+#                    signed as build.sh signs the app (MACPOPUP_SIGN_IDENTITY or
 #                    .signing-identity), or with HOOKS_RELEASE=1 for notarization (a Developer ID certificate,
 #                    the hardened runtime and a secure timestamp; scripts/release-hooks.sh sets it)
 #   Windows/         the helper in Windows (hooks/windows, built with mingw-w64) and LunaTranslator's DLLs from its
 #                    release, checked against its SHA-256, with their licenses; shared with the Parallels VM
-#   manifest.json    the package's format, protocol (Hooks.protocolVersion) and version, and LunaTranslator's
+#   Licenses/        Frida's license
+#   manifest.json    the package's format, protocol (Hooks.protocolVersion) and version, LunaTranslator's and Frida's
+# Agent's scripts aren't in it: MacPopup downloads them from their repository (Settings → Text Hooks).
 #   LICENSE          MacPopup's (GPL-3), the helpers'
 set -euo pipefail
 
@@ -19,22 +22,46 @@ PROTOCOL=1
 LUNA_VERSION="v12.1.4.2"
 LUNA_SHA256=093cebdee7476b1848b6d56730bb58860a775fd7ed3d3bbd747cc657e270cc55
 
+# Frida's (frida-core, for Agent's scripts): the version Agent's scripts were tested with (the 17s changed its
+# JavaScript API).
+FRIDA_VERSION="16.7.19"
+FRIDA_SHA256=5de95aec89d35eab09820ddf0dbf59aa921620eb8bb47bb3987afcdf757be1dc
+FRIDA_LICENSE_SHA256=5ea1544b51a28bc823b03159190d4108f9fb4f4ef912389f5137c6d295e175b2
+
+# fetch <url> <file> <sha256>: downloads url to file (kept in build/cache) unless it's there, and checks it.
+fetch() {
+    if [[ ! -f "$2" ]]; then
+        mkdir -p "${2:h}"
+        curl -fsSL -o "$2.part" "$1"
+        mv "$2.part" "$2"
+    fi
+    if [[ "$(shasum -a 256 "$2" | cut -d' ' -f1)" != "$3" ]]; then
+        echo "error: $2 isn't what was expected from $1 (its SHA-256 differs)" >&2
+        exit 1
+    fi
+}
+
 LUNA_ZIP="build/cache/LunaTranslator_x64-$LUNA_VERSION.zip"
-if [[ ! -f "$LUNA_ZIP" ]]; then
-    mkdir -p build/cache
-    curl -fsSL -o "$LUNA_ZIP.part" "https://github.com/HIllya51/LunaTranslator/releases/download/$LUNA_VERSION/LunaTranslator_x64.zip"
-    mv "$LUNA_ZIP.part" "$LUNA_ZIP"
-fi
-if [[ "$(shasum -a 256 "$LUNA_ZIP" | cut -d' ' -f1)" != "$LUNA_SHA256" ]]; then
-    echo "error: $LUNA_ZIP isn't LunaTranslator $LUNA_VERSION's release (its SHA-256 differs)" >&2
-    exit 1
+fetch "https://github.com/HIllya51/LunaTranslator/releases/download/$LUNA_VERSION/LunaTranslator_x64.zip" "$LUNA_ZIP" "$LUNA_SHA256"
+
+# frida-core's devkit, where hooks/mac's Package.swift finds it (hooks/mac/Frida, not in the repository).
+FRIDA_DEVKIT="build/cache/frida-core-devkit-$FRIDA_VERSION-macos-arm64.tar.xz"
+fetch "https://github.com/frida/frida/releases/download/$FRIDA_VERSION/frida-core-devkit-$FRIDA_VERSION-macos-arm64.tar.xz" \
+    "$FRIDA_DEVKIT" "$FRIDA_SHA256"
+FRIDA_LICENSE="build/cache/frida-core-$FRIDA_VERSION-COPYING"
+fetch "https://raw.githubusercontent.com/frida/frida-core/$FRIDA_VERSION/COPYING" "$FRIDA_LICENSE" "$FRIDA_LICENSE_SHA256"
+if [[ "$(cat hooks/mac/Frida/version 2>/dev/null)" != "$FRIDA_VERSION" ]]; then
+    mkdir -p hooks/mac/Frida/include
+    tar -xJf "$FRIDA_DEVKIT" -C hooks/mac/Frida libfrida-core.a
+    tar -xJf "$FRIDA_DEVKIT" -C hooks/mac/Frida/include frida-core.h
+    print "$FRIDA_VERSION" > hooks/mac/Frida/version
 fi
 
 OUT="build/hooks"
 PACKAGE="$OUT/MacPopupHooks"
 ZIP="$OUT/MacPopupHooks-$VERSION.zip"
 rm -rf "$PACKAGE" "$ZIP"
-mkdir -p "$PACKAGE/Windows/Licenses"
+mkdir -p "$PACKAGE/Windows/Licenses" "$PACKAGE/Licenses"
 
 (cd hooks/mac && swift build -c release)
 cp "$(cd hooks/mac && swift build -c release --show-bin-path)/macpopup-hooks" "$PACKAGE/macpopup-hooks"
@@ -58,12 +85,18 @@ msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are Microsoft's Visual C++
 README
 cp LICENSE "$PACKAGE/Windows/Licenses/MacPopup.txt"
 cp LICENSE "$PACKAGE/LICENSE"
+cp "$FRIDA_LICENSE" "$PACKAGE/Licenses/Frida.txt"
+cat > "$PACKAGE/Licenses/README.txt" <<README
+macpopup-hooks is MacPopup's (GPL-3, see ../LICENSE): https://github.com/AuroraWright/MacPopup
+It includes frida-core $FRIDA_VERSION (wxWindows Library Licence, see Frida.txt): https://github.com/frida/frida
+README
 cat > "$PACKAGE/manifest.json" <<MANIFEST
 {
   "format": 1,
   "protocol": $PROTOCOL,
   "version": "$VERSION",
-  "lunaTranslator": "$LUNA_VERSION"
+  "lunaTranslator": "$LUNA_VERSION",
+  "frida": "$FRIDA_VERSION"
 }
 MANIFEST
 

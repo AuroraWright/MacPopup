@@ -359,4 +359,6 @@ export const defaultSettings = {
 	// Text hooks (TextHooks.swift): the Windows helper is opened by hand in Windows (from Save Windows Helper's zip)
 	// instead of shared and started through Parallels' prlctl, as without Parallels Desktop Pro or Business.
 	hooksManualSetup: false,
+	// Agent's scripts folder for hooking apps on this Mac (and Agent's Windows scripts): '' for those MacPopup downloads.
+	hooksAgentScripts: '',
 };
