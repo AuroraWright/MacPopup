@@ -1,7 +1,7 @@
 // The overlay page: a texthooker-ui style text box plus Yomitan-style popups, on a transparent
 // page covering the whole display. The host polls the mouse and calls window.__macpopupPointer,
 // and makes the window click-through everywhere except the rects reported via setHitRects.
-import { mdiAccountVoice, mdiClipboardOffOutline, mdiClipboardTextOutline, mdiCog, mdiConnection, mdiDeleteSweep, mdiEyeOff, mdiPause, mdiPlay, mdiTextRecognition } from '@mdi/js';
+import { mdiAccountVoice, mdiClipboardOffOutline, mdiClipboardTextOutline, mdiCog, mdiConnection, mdiDeleteSweep, mdiEyeOff, mdiHook, mdiPause, mdiPlay, mdiTextRecognition } from '@mdi/js';
 import { log, nativeCall } from './lib/native.js';
 import { logDebug, logEvent } from './lib/debug-log.js';
 import { getPopupPosition } from './lib/popup-position.js';
@@ -641,11 +641,12 @@ function rerenderLines() {
 // is one too, with its token as the subprotocol (`protocol`), which reconnects as long as it's there.
 
 class SocketConnection {
-	constructor(url, { protocol = null, name = null } = {}) {
+	constructor(url, { protocol = null, name = null, iconPath = mdiConnection } = {}) {
 		this.url = url;
 		this.protocol = protocol;
-		// What it's called in messages and its icon's tooltip.
+		// What it's called in messages and its icon's tooltip, and its icon (a hook for text hooks').
 		this.name = name;
+		this.iconPath = iconPath;
 		this.socket = null;
 		this.state = -1;
 		this.closeRequested = false;
@@ -770,7 +771,7 @@ class SocketConnection {
 			el.innerHTML = '<span class="animate-ping relative inline-flex rounded-full h-3 w-3 mx-1 bg-primary"></span>';
 			el.classList.remove('text-red-500', 'text-green-700');
 		} else {
-			el.innerHTML = icon(mdiConnection);
+			el.innerHTML = icon(this.iconPath);
 			el.classList.toggle('text-green-700', this.state === 1);
 			el.classList.toggle('text-red-500', this.state !== 1);
 		}
@@ -797,7 +798,7 @@ window.__macpopupHooks = (config) => {
 		hooksSocket = null;
 	}
 	if (config && !hooksSocket) {
-		hooksSocket = new SocketConnection(config.url, { protocol: config.protocol, name: 'Text hooks' });
+		hooksSocket = new SocketConnection(config.url, { protocol: config.protocol, name: 'Text hooks', iconPath: mdiHook });
 		hooksSocket.connect();
 	}
 	syncSockets();
