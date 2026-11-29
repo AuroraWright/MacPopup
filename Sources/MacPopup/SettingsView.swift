@@ -4,6 +4,21 @@ import Combine
 import OCREngines
 import SwiftUI
 
+/// A status label (a checkmark or warning beside its text, a chosen folder) with its icon closer to the text than a
+/// Label's own gap, as "Working…" is to its spinner.
+struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+extension LabelStyle where Self == TightLabelStyle {
+    static var tight: TightLabelStyle { TightLabelStyle() }
+}
+
 /// What the Settings window asks of the app.
 @MainActor
 struct SettingsActions {
@@ -748,9 +763,9 @@ private struct PermissionControl: View {
         HStack(spacing: 8) {
             if let status {
                 if status == .granted {
-                    Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Granted", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green)
                 } else {
-                    Label("Not granted", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Label("Not granted", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
                     Button("Request Access") {
                         Task {
                             await permission.request()
@@ -802,11 +817,11 @@ private struct ConvertedModelsControl: View {
     }
 
     private var loaded: some View {
-        Label("Loaded", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        Label("Loaded", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green)
     }
 
     private var notLoaded: some View {
-        Label("Not loaded", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        Label("Not loaded", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
     }
 
     private var loading: some View {
@@ -831,13 +846,13 @@ private struct HooksPackageControl: View {
                     Text("Working…")
                 }
             } else if let manifest = hooks.manifest, let problem = manifest.problem {
-                Label("Version \(manifest.version), incompatible", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                Label("Version \(manifest.version), incompatible", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
                     .help(problem)
             } else if let manifest = hooks.manifest {
-                Label("Version \(manifest.version)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Version \(manifest.version)", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green)
                     .help(manifest.lunaTranslator.isEmpty ? "" : "Includes LunaHook from LunaTranslator \(manifest.lunaTranslator)")
             } else {
-                Label("Not imported", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                Label("Not imported", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
             }
             Button("Import…", action: importPackage).disabled(hooks.busy)
             Button("Remove", action: remove).disabled(hooks.busy || hooks.manifest == nil)
@@ -856,7 +871,7 @@ private struct HooksScriptsControl: View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 8) {
                 if !path.isEmpty {
-                    Label((path as NSString).lastPathComponent, systemImage: "folder")
+                    Label((path as NSString).lastPathComponent, systemImage: "folder").labelStyle(.tight)
                         .foregroundStyle(FileManager.default.fileExists(atPath: path) ? .primary : Color.orange)
                         .help(path)
                 } else if hooks.scriptsUpdating {
@@ -866,11 +881,11 @@ private struct HooksScriptsControl: View {
                     }
                 } else if let scripts = hooks.scripts {
                     Label(scripts.date.map { "Downloaded \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
-                          systemImage: "checkmark.circle.fill")
+                          systemImage: "checkmark.circle.fill").labelStyle(.tight)
                         .foregroundStyle(.green)
                         .help("Commit \(scripts.commit.prefix(7)) from github.com/\(TextHooks.scriptsRepository)")
                 } else {
-                    Label("Not downloaded", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Label("Not downloaded", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
                 }
                 if path.isEmpty {
                     Button(hooks.scripts == nil ? "Download" : "Update") {
@@ -1781,7 +1796,7 @@ private struct TestButton: View {
         .disabled(running)
         .popover(isPresented: Binding(get: { status != nil && !running }, set: { if !$0 { status = nil } })) {
             if let status {
-                Label(status.text, systemImage: status.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                Label(status.text, systemImage: status.ok ? "checkmark.circle.fill" : "xmark.octagon.fill").labelStyle(.tight)
                     .foregroundStyle(status.ok ? .green : .red)
                     .padding()
             }
@@ -1810,7 +1825,7 @@ private struct InstallYomitanAPIButton: View {
         .popover(isPresented: $showing) {
             Group {
                 if let result {
-                    Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill").labelStyle(.tight)
                         .foregroundStyle(result.ok ? .green : .red)
                         .fixedSize()
                 } else {
@@ -1893,7 +1908,7 @@ private struct InstallIINAPluginButton: View {
             }
         }
         .popover(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Label(error ?? "", systemImage: "xmark.octagon.fill")
+            Label(error ?? "", systemImage: "xmark.octagon.fill").labelStyle(.tight)
                 .foregroundStyle(.red)
                 .fixedSize()
                 .padding()

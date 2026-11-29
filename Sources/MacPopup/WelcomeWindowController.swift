@@ -151,9 +151,9 @@ private struct YomitanAPIRow: View {
                     ProgressView().controlSize(.small)
                     Text("Checking…").foregroundStyle(.secondary)
                 case .reachable:
-                    Label("Detected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("Detected", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green)
                 case .unreachable:
-                    Label("Not detected", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Label("Not detected", systemImage: "exclamationmark.circle.fill").labelStyle(.tight).foregroundStyle(.orange)
                     Button("Open Settings → Scanning", action: openScanningSettings)
                 }
             }

@@ -96,7 +96,7 @@ private struct HookView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let problem = unsupported ?? hooks.problem {
                 HStack {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").labelStyle(.tight)
                         .foregroundStyle(.orange)
                     Spacer()
                     if unsupported == nil {
@@ -150,7 +150,7 @@ private struct HookView: View {
         switch setup.state {
         case "failed":
             HStack {
-                Label(setup.message ?? "Couldn’t reach Windows", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label(setup.message ?? "Couldn’t reach Windows", systemImage: "exclamationmark.triangle.fill").labelStyle(.tight).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 // (Opened by hand: a helper refused in Windows is replaced from Settings.)
@@ -170,7 +170,7 @@ private struct HookView: View {
             }
         case "waiting" where setup.quit == true:
             HStack {
-                Label("MacPopupHooks was closed in Windows", systemImage: "pause.circle").foregroundStyle(.secondary)
+                Label("MacPopupHooks was closed in Windows", systemImage: "pause.circle").labelStyle(.tight).foregroundStyle(.secondary)
                 Spacer()
                 Button("Start Again") { hooks.restart() }
             }
@@ -328,7 +328,7 @@ private struct HookView: View {
                 Text("Script: \(state.scripts?.first { $0.file == file }?.name ?? file)").font(.callout).foregroundStyle(.secondary)
             }
             if let alert = game.alert {
-                Label(Self.plainText(alert.message), systemImage: alert.type == "error" || alert.type == "danger" ? "exclamationmark.triangle.fill" : "info.circle")
+                Label(Self.plainText(alert.message), systemImage: alert.type == "error" || alert.type == "danger" ? "exclamationmark.triangle.fill" : "info.circle").labelStyle(.tight)
                     .font(.callout)
                     .foregroundStyle(alert.type == "error" || alert.type == "danger" ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
