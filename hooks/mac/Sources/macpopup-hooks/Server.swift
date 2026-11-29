@@ -2,9 +2,11 @@
 // token as their subprotocol ("macpopup-hooks.<token>") and, from a browser, only from MacPopup's own page (Origin
 // macpopup://app). Web pages in any browser can open WebSockets to localhost, so without the token they're refused.
 //
-// To clients (all of them: MacPopup's overlay page, which uses the lines, and the app, which uses the rest):
-//   {"sentence": <text>, "source": "luna"}   a line of the hooked game's selected threads
-//   {"hooks": <state>}                       what the helper is doing, whole each time it changes (see Hooks.state)
+// To clients:
+//   {"sentence": <text>, "source": "luna"}   to all (MacPopup's overlay page uses them): a line of the hooked game's
+//                                            selected threads
+//   {"hooks": <state>}                       to those that sent {"hooks": {"cmd": "subscribe"}} (MacPopup itself):
+//                                            what the helper is doing, whole each time it changes (see Hooks.state)
 // From clients, {"hooks": <command>} (see Hooks.command); anything else is ignored.
 
 import Foundation
@@ -17,10 +19,10 @@ final class Server {
     private let token: String
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
+    /// The clients sent the state.
+    private var subscribers: Set<ObjectIdentifier> = []
     /// A command from a client, on the main queue.
     var onCommand: ([String: Any]) -> Void = { _ in }
-    /// A client connected, on the main queue: it's sent the state.
-    var onConnect: () -> Void = {}
 
     init(token: String) {
         self.token = token
@@ -66,10 +68,9 @@ final class Server {
         let id = ObjectIdentifier(connection)
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .ready:
-                DispatchQueue.main.async { self?.onConnect() }
             case .failed, .cancelled:
                 self?.connections[id] = nil
+                self?.subscribers.remove(id)
             default:
                 break
             }
@@ -87,18 +88,19 @@ final class Server {
             }
             if let data, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                let command = object["hooks"] as? [String: Any] {
+                if command["cmd"] as? String == "subscribe" { self?.subscribers.insert(ObjectIdentifier(connection)) }
                 DispatchQueue.main.async { self?.onCommand(command) }
             }
             self?.receive(connection)
         }
     }
 
-    func send(_ object: [String: Any]) {
+    func send(_ object: [String: Any], subscribersOnly: Bool = false) {
         guard let json = try? JSONSerialization.data(withJSONObject: object) else { return }
         queue.async {
             let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
             let context = NWConnection.ContentContext(identifier: "message", metadata: [metadata])
-            for connection in self.connections.values {
+            for (id, connection) in self.connections where !subscribersOnly || self.subscribers.contains(id) {
                 connection.send(content: json, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
             }
         }

@@ -3,7 +3,7 @@
 // WebSocket (the token as subprotocol) and plays a game being hooked with LunaHook:
 //   connected: Windows' helper is connected, Game.exe (hooked before) and notepad.exe (ARM64) are running
 //   {"cmd": "hook", "pid": 7240}   Game.exe is hooked: two threads, the second selected (as remembered), whose line
-//                                  is then sent: 「テストの台詞です。」
+//                                  is then sent: 「テストの台詞です。」 With "slow": true, 1 s later.
 //   {"cmd": "select", "threads"}   the selection; the first thread's next line is sent if it's selected
 //   {"cmd": "unhook"}              the game ended
 //   {"cmd": "hook", "pid": 7240, "mode": "agent", "script"}   Game.exe hooked with an Agent script instead, with two
@@ -12,10 +12,11 @@
 //   {"cmd": "option", "id", "value"}   the option set
 // With --mac <pid>, an app on this Mac hooked with an Agent script instead:
 //   connected: the app (Test Game), two scripts, Game_B.js chosen before
-//   {"cmd": "hook", "mode": "agent", "script"}   attaching while macOS asks for Developer Tools Access, then hooked
-//                                                after 1 s, and the script's line is sent: 「エージェントの台詞です。」
-// Every command is written to hooks-commands.jsonl beside the data folder (the run folder, in tests), and its arguments
-// to hooks-arguments.json, for the test to check.
+//   {"cmd": "hook", "mode": "agent", "script"}   attaching, then (0.3 s later) macOS asks for Developer Tools Access,
+//                                                hooked after 1 s, and the script's line is sent: 「エージェントの台詞です。」
+// Every command but subscribe (sent by MacPopup on connecting; the state goes to every client here) is written to
+// hooks-commands.jsonl beside the data folder (the run folder, in tests), and its arguments to hooks-arguments.json, for
+// the test to check.
 import Foundation
 import Network
 
@@ -77,6 +78,7 @@ func send(_ object: [String: Any]) {
 }
 
 func command(_ command: [String: Any]) {
+    guard command["cmd"] as? String != "subscribe" else { return }
     let log = try! JSONSerialization.data(withJSONObject: command, options: [.sortedKeys]) + Data([10])
     let file = runFolder + "/hooks-commands.jsonl"
     if let handle = FileHandle(forWritingAtPath: file) {
@@ -89,9 +91,13 @@ func command(_ command: [String: Any]) {
     switch command["cmd"] as? String {
     case "hook" where macPid != nil:
         game = ["pid": macPid!, "name": "Test Game", "path": "/Applications/Test Game.app/Contents/MacOS/Test Game", "mode": "agent",
-                "state": "attaching", "approval": true, "script": command["script"] ?? ""]
+                "state": "attaching", "approval": false, "script": command["script"] ?? ""]
         send(["hooks": state()])
-        queue.asyncAfter(deadline: .now() + 1) {
+        queue.asyncAfter(deadline: .now() + 0.3) {
+            game?["approval"] = true
+            send(["hooks": state()])
+        }
+        queue.asyncAfter(deadline: .now() + 1.3) {
             game?["state"] = "connected"
             game?["approval"] = false
             send(["hooks": state()])
@@ -107,9 +113,11 @@ func command(_ command: [String: Any]) {
         game?["options"] = optionsState()
         send(["hooks": state()])
     case "hook":
-        game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "luna", "state": "connected", "engine": "_5pb"]
-        send(["hooks": state()])
-        queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「テストの台詞です。」", "source": "luna"]) }
+        queue.asyncAfter(deadline: .now() + (command["slow"] as? Bool == true ? 1 : 0)) {
+            game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "luna", "state": "connected", "engine": "_5pb"]
+            send(["hooks": state()])
+            queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「テストの台詞です。」", "source": "luna"]) }
+        }
     case "select":
         selected = command["threads"] as? [String] ?? []
         send(["hooks": state()])

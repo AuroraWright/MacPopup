@@ -25,6 +25,7 @@
 //              last lines; order is the thread's place in the selection, if selected
 //   "hookCodes": […]   hook codes inserted for the game
 // Commands, {"hooks": {"cmd": …}}:
+//   {"cmd": "subscribe"}                      sends the state to this client, now and as it changes (see Server)
 //   {"cmd": "programs"}                       lists Windows' processes again
 //   {"cmd": "hook", "pid"}                    hooks a process from the list with LunaHook (unhooking the game first)
 //   {"cmd": "hook", "pid", "mode": "agent", "script"}   hooks it with an Agent script instead (a file of "scripts");
@@ -68,7 +69,6 @@ final class Hooks {
         self.games = games
         scripts = Self.listScripts(in: scriptsDirectory)
         server.onCommand = { [weak self] in self?.command($0) }
-        server.onConnect = { [weak self] in self?.sendState() }
         if mac != nil { setup = .connected }
         guard let vm else { return }
         vm.onSetup = { [weak self] setup in
@@ -84,6 +84,8 @@ final class Hooks {
 
     private func command(_ command: [String: Any]) {
         switch command["cmd"] as? String {
+        case "subscribe":
+            sendState()
         case "programs":
             vm?.send(["cmd": "processes"])
         case "scripts":
@@ -265,7 +267,7 @@ final class Hooks {
     }
 
     private func sendState() {
-        server.send(["hooks": state()])
+        server.send(["hooks": state()], subscribersOnly: true)
     }
 
     func state() -> [String: Any] {

@@ -694,9 +694,10 @@ static void serve(std::vector<std::string> addresses, int port)
                 closesocket(s);
                 continue;
             }
-            // The address that answered first next time.
-            addresses.erase(std::find(addresses.begin(), addresses.end(), address));
-            addresses.insert(addresses.begin(), address);
+            // The address that answered first next time (a copy: address is in the vector being changed).
+            const std::string answered = address;
+            addresses.erase(std::find(addresses.begin(), addresses.end(), answered));
+            addresses.insert(addresses.begin(), answered);
             sockaddr_in own = {};
             int size = sizeof own;
             getsockname(s, (sockaddr *)&own, &size);

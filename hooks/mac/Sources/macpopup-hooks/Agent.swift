@@ -502,6 +502,10 @@ final class Agent {
                     let value = Self.describe(choice["value"] ?? "")
                     return ["value": value, "label": choice["text"] as? String ?? value]
                 }
+                // As text, like the choices (numbers, say); see setOption.
+                if let value = values[id], !(value is NSNull) {
+                    item["value"] = (value as? [Any]).map { $0.map { Self.describe($0) } } ?? Self.describe(value)
+                }
             }
             return item
         }
@@ -513,7 +517,14 @@ final class Agent {
     func setOption(_ id: String, _ value: Any) {
         guard let option = definitions.first(where: { $0["id"] as? String == id }), option["readOnly"] as? Bool != true else { return }
         let isButton = option["type"] as? String == "button"
-        let value = isButton ? NSNull() : value
+        var value = isButton ? NSNull() : value
+        // A select's choices come back as text: as the script has them.
+        if let choices = option["options"] as? [[String: Any]] {
+            let original = { (text: Any) -> Any in
+                choices.first { Self.describe($0["value"] ?? "") == text as? String }?["value"] ?? text
+            }
+            value = (value as? [Any]).map { $0.map(original) } ?? original(value)
+        }
         rpcCall("changed", [id, value]) { ok, error in
             if !ok { log("setting the option \(id) failed: \(error ?? "")") }
         }

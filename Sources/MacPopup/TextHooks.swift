@@ -228,12 +228,34 @@ final class TextHooks: ObservableObject {
     private var token = ""
     private var port: UInt16?
     private var socket: URLSessionWebSocketTask?
-    /// What the helper was started for.
+    /// What the helper was last started for (also when that failed).
     private(set) var mode: Mode?
+    /// A hook was asked for and no game is hooked yet (the helper's state comes 0.1 s after a change at the earliest):
+    /// the helper isn't stopped meanwhile.
+    private var hookSent = false
 
     private init() {
         manifest = Self.readManifest(at: Self.packageDirectory)
         scripts = Self.readScripts()
+        // Hooking starts from the captured window: a game hooked is unhooked when it's cleared or another is chosen.
+        capturedWindow = Self.savedCapturedWindow()
+        SettingsStore.shared.observe { [weak self] _ in
+            guard let self else { return }
+            let window = Self.savedCapturedWindow()
+            guard window != self.capturedWindow else { return }
+            self.capturedWindow = window
+            guard self.hookedGame != nil else { return }
+            DebugLog.note("hooks: \(window == nil ? "no captured window" : "another captured window"), unhooking")
+            self.unhook()
+        }
+    }
+
+    /// The captured window as saved in the settings (Settings → General): its app and title.
+    private var capturedWindow: [String]?
+
+    private static func savedCapturedWindow() -> [String]? {
+        guard let saved = SettingsStore.shared.dictionary["ocrWindow"] as? [String: Any] else { return nil }
+        return [saved["ownerName"] as? String ?? "", saved["title"] as? String ?? ""]
     }
 
     /// Where the package and the games' choices are kept: Application Support/MacPopup, or MACPOPUP_HOOKS_DIRECTORY
@@ -415,9 +437,23 @@ final class TextHooks: ObservableObject {
         }
     }
 
+    /// The helper's file as last found signed (device, inode, size, modification and change times): not checked again
+    /// (0.4 s for its 66 MB) until it changes.
+    private static var verifiedFile: [Int]?
+
+    private static func fileStamp(_ url: URL) -> [Int]? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return [Int(info.st_dev), Int(info.st_ino), Int(info.st_size), info.st_mtimespec.tv_sec,
+                info.st_mtimespec.tv_nsec, info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec]
+    }
+
     /// Why the helper at `url` mustn't run, if it mustn't: it has to be signed by MacPopup's own team (any signature in
     /// an ad hoc signed development build).
     private static func verify(_ url: URL) -> String? {
+        // (Taken first: a file changed during the check is checked again next time.)
+        let stamp = fileStamp(url)
+        if let stamp, stamp == verifiedFile { return nil }
         var code: SecStaticCode?
         guard FileManager.default.isExecutableFile(atPath: url.path),
               SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
@@ -431,6 +467,7 @@ final class TextHooks: ObservableObject {
         guard SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement) == errSecSuccess else {
             return "The hooks package isn’t signed by MacPopup’s developer."
         }
+        verifiedFile = stamp
         return nil
     }
 
@@ -457,6 +494,8 @@ final class TextHooks: ObservableObject {
             guard self.mode != mode, hookedGame == nil else { return }
             stop()
         }
+        // (Also when the start fails: Try Again starts it again.)
+        self.mode = mode
         guard manifest != nil else {
             problem = "Import the hooks package in Settings → Text Hooks first."
             return
@@ -533,7 +572,6 @@ final class TextHooks: ObservableObject {
         DebugLog.note("hooks: helper started (package \(manifest?.version ?? "?"), \(mode))")
         self.process = process
         self.input = input
-        self.mode = mode
         isRunning = true
         problem = nil
         onChange()
@@ -566,6 +604,7 @@ final class TextHooks: ObservableObject {
     /// No helper any more.
     private func forget() {
         process = nil
+        hookSent = false
         input = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
@@ -578,7 +617,7 @@ final class TextHooks: ObservableObject {
 
     /// Stops the helper when nothing needs it: the panel is closed and no game is hooked.
     private func stopIfIdle() {
-        if !isPanelOpen, hookedGame == nil { stop() }
+        if !isPanelOpen, hookedGame == nil, !hookSent { stop() }
     }
 
     private func connect(port: UInt16, for process: Process) {
@@ -588,6 +627,7 @@ final class TextHooks: ObservableObject {
         self.socket = socket
         socket.resume()
         receive(socket)
+        send(["cmd": "subscribe"])
         pageReady()
     }
 
@@ -622,9 +662,13 @@ final class TextHooks: ObservableObject {
               let state = try? JSONDecoder().decode(State.self, from: data) else { return }
         let before = self.state
         self.state = state
-        // What the menu bar's status line shows.
+        if hookedGame != nil { hookSent = false }
+        // What the menu bar's status line shows (see AppDelegate.hooksStatus).
         let summary = { (state: State?) in
-            [state?.setup.state, state?.setup.message, state?.game?.state, state?.game?.name, state?.game?.message]
+            let texts = [state?.setup.state, state?.setup.message, state?.setup.vm, state?.mac?.name, state?.game?.state,
+                         state?.game?.name, state?.game?.mode, state?.game?.message]
+            let flags = [state?.setup.mac, state?.game?.approval, state?.game?.network, state?.game?.resuming]
+            return "\(texts)\(flags)"
         }
         if summary(before) != summary(state) {
             DebugLog.note("hooks: setup \(state.setup.state)\(state.setup.message.map { " (\($0))" } ?? ""), "
@@ -670,6 +714,15 @@ final class TextHooks: ObservableObject {
         guard let socket, let data = try? JSONSerialization.data(withJSONObject: ["hooks": command]),
               let json = String(data: data, encoding: .utf8) else { return }
         socket.send(.string(json)) { _ in }
+        if command["cmd"] as? String == "hook" {
+            hookSent = true
+            // In case no game comes (one that fails at once, say).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self, self.hookSent else { return }
+                self.hookSent = false
+                self.stopIfIdle()
+            }
+        }
     }
 
     func unhook() {

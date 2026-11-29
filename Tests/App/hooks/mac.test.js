@@ -1,7 +1,7 @@
 // Text hooks for an app on this Mac (Agent's scripts), with fake-hooks.swift as the hooks package's helper: MacPopup
 // starts it with --mac and the chosen scripts folder (Settings → Text Hooks → Agent scripts), gets the app and its
 // scripts (the one chosen before remembered), and the page shows the line of the script hooked, after the wait for
-// macOS's Developer Tools Access.
+// macOS's Developer Tools Access (in the menu bar's status line too).
 // setup: zsh "$REPO/Tests/App/hooks/make-package.sh"
 // settings: {"hooksAgentScripts": "/Users/Shared/Agent scripts"}
 // env: MACPOPUP_HOOKS_DIRECTORY=$RUN
@@ -23,14 +23,17 @@ test('overlay', async () => {
 	equal(status.scripts, ['Game_A.js', 'Game_B.js'], 'the scripts');
 
 	await native('debugHooks', { action: 'send', command: { cmd: 'hook', mode: 'agent', script: 'Game_B.js' } });
-	status = await until('attaching', async () => {
+	status = await until('the wait for Developer Tools Access', async () => {
 		const now = await native('debugHooks');
-		return now.game === 'attaching' && now;
+		return now.game === 'attaching' && now.approval && now;
 	});
-	equal(status.approval, true, 'it waits for Developer Tools Access');
+	expect(true, 'it waits for Developer Tools Access');
+	// (Asked for after attaching started: the status line follows the flag too.)
+	equal(status.status, 'Hooks: Test Game (Agent) waiting for Developer Tools Access', 'the menu bar\'s status line says so');
 	await lineWith('「エージェントの台詞です。」');
 	expect(true, 'the script\'s line is in the text box');
-	equal((await native('debugHooks')).game, 'connected', 'the app is hooked');
+	status = await native('debugHooks');
+	equal([status.game, status.status], ['connected', 'Hooks: Test Game (Agent) hooked'], 'the app is hooked (state, status line)');
 	const commands = logLines(await runFile('hooks-commands.jsonl')).map((line) => JSON.parse(line));
 	equal(commands, [{ cmd: 'hook', mode: 'agent', script: 'Game_B.js' }], 'the command the helper got');
 

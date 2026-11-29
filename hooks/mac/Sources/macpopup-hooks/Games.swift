@@ -6,6 +6,9 @@ import Foundation
 
 final class Games {
     let file: String
+    /// games.json as last read, by its modification time: read again only once it changes (the state is made up to 10
+    /// times a second).
+    private var cached: (modified: Date, games: [String: Any])?
 
     init(directory: String) {
         file = directory + "/games.json"
@@ -13,7 +16,12 @@ final class Games {
 
     /// Every game's entry, by path.
     func all() -> [String: Any] {
-        FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        let modified = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
+        if let cached, cached.modified == modified { return cached.games }
+        let data = FileManager.default.contents(atPath: file)
+        let games = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        cached = modified.map { ($0, games) }
+        return games
     }
 
     /// The games chosen before, by path.

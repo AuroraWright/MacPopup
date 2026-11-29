@@ -311,11 +311,34 @@ final class VM {
             return "Couldn’t listen on port \(port) for Windows: \(error.localizedDescription)"
         }
         listener?.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+        // Waited for (up to 5 s), so a port in use is what's reported, not the helper not starting.
+        let settled = DispatchSemaphore(value: 0)
+        var waited = false
+        var problem: String?
         listener?.stateUpdateHandler = { [weak self, port] state in
-            if case .failed(let error) = state { self?.report(.failed("Couldn’t listen on port \(port) for Windows: \(error.localizedDescription)")) }
+            switch state {
+            case .ready where !waited:
+                waited = true
+                settled.signal()
+            case .failed(let error):
+                let message = "Couldn’t listen on port \(port) for Windows: \(error.localizedDescription)"
+                if waited {
+                    self?.report(.failed(message))
+                } else {
+                    waited = true
+                    problem = message
+                    settled.signal()
+                }
+            default:
+                break
+            }
         }
         listener?.start(queue: queue)
-        return nil
+        _ = settled.wait(timeout: .now() + 5)
+        return queue.sync {
+            waited = true
+            return problem
+        }
     }
 
     /// Starts the helper in Windows; a prlctl exec that fails at once (Parallels refuses one now and then, "PrlJob_

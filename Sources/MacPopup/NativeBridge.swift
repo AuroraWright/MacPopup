@@ -301,6 +301,12 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             case "stop":
                 hooks.isPanelOpen = false
                 hooks.stop()
+            case "restart":
+                // As the panel's Try Again.
+                hooks.restart()
+            case "close":
+                // As the panel closed: the helper stops unless a game is hooked (or being hooked).
+                hooks.isPanelOpen = false
             case "updateScripts":
                 await hooks.updateScripts()
             case "export":
@@ -313,6 +319,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             var reply: [String: Any] = ["running": hooks.isRunning]
             reply["problem"] = hooks.problem ?? NSNull()
             reply["setup"] = state?.setup.state ?? NSNull()
+            reply["message"] = state?.setup.message ?? NSNull()
+            // The menu bar's status line, as shown.
+            reply["status"] = AppDelegate.shownHooksStatus ?? NSNull()
             reply["manual"] = state?.setup.manual ?? NSNull()
             reply["quit"] = state?.setup.quit ?? NSNull()
             reply["outdated"] = state?.setup.outdated ?? NSNull()

@@ -160,10 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         // Hidden when it would do nothing: with one display, or while the OCR overlay keeps the overlay on the
         // display of the window it reads.
         moveItem.isHidden = NSScreen.screens.count < 2 || overlay.preferredScreen != nil
-        // Hooking starts from the captured window (see HookTarget): hidden without one, unless the helper runs; while a
-        // game is hooked, Unhook ends it.
+        // Hooking starts from the captured window (see HookTarget): hidden without one (a game hooked is unhooked when
+        // it's cleared or changed); while a game is hooked, Unhook ends it.
         let hooks = TextHooks.shared
-        hookItem.isHidden = hooks.manifest == nil || (OCRController.savedWindow() == nil && !hooks.isRunning)
+        hookItem.isHidden = hooks.manifest == nil || OCRController.savedWindow() == nil
         unhookItem.isHidden = hooks.hookedGame == nil
         unhookItem.title = hooks.hookedGame.map { "Unhook \($0.name)" } ?? "Unhook"
     }
@@ -396,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         }
         let websocketLines = connected ? connectedWebsockets.map { "WebSocket: \($0) connected" } : ["No WebSocket connected"]
         let hooksStatus = Self.hooksStatus()
+        Self.shownHooksStatus = hooksStatus
 
         // Lines that can't be chosen: the Yomitan API's, then one for each WebSocket, then the text hooks'.
         if let menu = statusItem.menu {
@@ -418,6 +419,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
     }
 
     /// The text hooks' status line, while their helper runs.
+    /// The text hooks' status line as last shown (for test runs: see debugHooks).
+    private(set) static var shownHooksStatus: String?
+
     private static func hooksStatus() -> String? {
         let hooks = TextHooks.shared
         guard hooks.isRunning else { return nil }
