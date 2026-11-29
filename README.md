@@ -321,9 +321,9 @@ text** is enabled.
 3. **Permissions**: Hooking a Mac app prompts macOS for **Developer Tools Access** (an administrator password prompt,
    remembered for 10 hours). Using Agent scripts in Windows requires **Local Network** access (*System Settings → Privacy
    & Security → Local Network*).
-4. **Unhooking**: Click **Unhook** in the menu bar or inside **Select Hook…** when done; clearing or changing the
-   captured window also unhooks automatically. When **Pause the game while a popup is open** freezes the Parallels VM,
-   Agent sessions resume automatically once Windows unpauses.
+4. **Unhooking**: Click **Unhook** in the menu bar or inside **Select Hook…** when done; clearing, changing or closing
+   the captured window also unhooks automatically. When **Pause the game while a popup is open** freezes the Parallels
+   VM, Agent sessions resume automatically once Windows unpauses.
 
 ---
 

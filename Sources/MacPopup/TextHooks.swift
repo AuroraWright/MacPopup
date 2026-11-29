@@ -249,6 +249,36 @@ final class TextHooks: ObservableObject {
             DebugLog.note("hooks: \(window == nil ? "no captured window" : "another captured window"), unhooking")
             self.unhook()
         }
+        Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkCapturedWindow() }
+        }
+    }
+
+    /// The captured window was found while a game is hooked (checkCapturedWindow).
+    private var capturedWindowSeen = false
+    /// Checks in a row that didn't find it.
+    private var capturedWindowGone = 0
+
+    /// A hooked game is unhooked once its captured window, found while it's hooked, is closed or hidden by its app (as
+    /// a Parallels VM's window in Coherence mode) for 3 s: checked every 1.5 s, only while a game is hooked.
+    private func checkCapturedWindow() {
+        guard hookedGame != nil else {
+            capturedWindowSeen = false
+            capturedWindowGone = 0
+            return
+        }
+        if OCRController.savedWindow() != nil {
+            capturedWindowSeen = true
+            capturedWindowGone = 0
+            return
+        }
+        guard capturedWindowSeen else { return }
+        capturedWindowGone += 1
+        guard capturedWindowGone >= 3 else { return }
+        capturedWindowSeen = false
+        capturedWindowGone = 0
+        DebugLog.note("hooks: the captured window closed or hidden, unhooking")
+        unhook()
     }
 
     /// The captured window as saved in the settings (Settings → General): its app and title.

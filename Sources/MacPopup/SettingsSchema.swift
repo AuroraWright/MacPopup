@@ -1117,7 +1117,7 @@ enum SettingsSchema {
                     ),
                     SettingsField(
                         "permission.accessibility", "Accessibility", .permission(.accessibility),
-                        hint: "Required by Visual novel backlog capture to focus the game and send replay keystrokes."
+                        hint: "Required by Visual novel backlog capture to focus the game and send replay keystrokes. Also lets MacPopup focus windows in the captured window selector and detect when apps make their windows fully invisible."
                     ),
                     SettingsField(
                         "permission.pauseHelper", "Pause helper", .permission(.pauseHelper),

@@ -5,6 +5,11 @@ import os
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
+// The window server's Spaces (as in OverlayController): which Spaces a window is in, and each display's current one.
+@_silgen_name("_CGSDefaultConnection") private func windowServerConnection() -> Int32
+@_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ windows: CFArray) -> Unmanaged<CFArray>?
+@_silgen_name("CGSCopyManagedDisplaySpaces") private func CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>?
+
 /// OCR: MacPopup reads the text of another app's window
 /// with the engine chosen in Settings → OCR (Live Text by default) and lays an invisible copy of it
 /// over the window (see web/src/lib/ocr-layer.js), so hovering the window's own text opens popups.
@@ -466,16 +471,21 @@ final class OCRController {
     }
 
     /// The saved window: its app's window with its title (or any of its app's normal windows, or floating ones when it
-    /// has none, e.g. a player kept on top playing another file), preferably on screen, and the largest. An app can have hidden windows too, with the same title (e.g. a Windows app in Parallels'
-    /// Coherence mode has several untitled ones off screen besides its window). Also windows that aren't on screen now,
-    /// e.g. a game in its own full screen space.
+    /// has none, e.g. a player kept on top playing another file), preferably on screen, and the largest. Also windows
+    /// that aren't on screen now, e.g. a game in its own full screen space, but not those its app hid (HiddenWindows):
+    /// an app can keep hidden windows with the same title (a Windows app in Parallels' Coherence mode has several
+    /// untitled ones besides its window; Parallels keeps the VM's window, hidden, in Coherence), and those count as
+    /// closed.
     static func savedWindow(ownerName: String, title: String) -> WindowInfo? {
         let windows = windows(onScreenOnly: false).filter { $0.ownerName == ownerName }
         let titled = windows.filter { $0.title == title }
         let normal = windows.filter { $0.layer == 0 }
-        return (!titled.isEmpty ? titled : !normal.isEmpty ? normal : windows).max { a, b in
-            (a.isOnScreen ? 1 : 0, a.bounds.width * a.bounds.height) < (b.isOnScreen ? 1 : 0, b.bounds.width * b.bounds.height)
-        }
+        let hidden = HiddenWindows()
+        return (!titled.isEmpty ? titled : !normal.isEmpty ? normal : windows)
+            .sorted { a, b in
+                (a.isOnScreen ? 1 : 0, a.bounds.width * a.bounds.height) > (b.isOnScreen ? 1 : 0, b.bounds.width * b.bounds.height)
+            }
+            .first { !hidden.contains($0) }
     }
 
     /// The captured window saved in the settings (Settings → General), found as savedWindow(ownerName:title:) does.
@@ -515,6 +525,59 @@ final class OCRController {
     }
 
     // MARK: Choosing the window
+
+    /// Which windows their apps have hidden (put away, as when closed, though kept): off screen, though in the current
+    /// Space of their display (or in none), not minimized, and their app not hidden. macOS reports a window in another
+    /// Space, minimized or hidden all as off screen, and only the window server's Spaces and Accessibility's minimized
+    /// windows tell them apart: without Accessibility, or while the screen is locked or asleep (nothing's on screen),
+    /// none are. For one look at the window list (the Spaces, and an app's minimized windows, found once).
+    private final class HiddenWindows {
+        private lazy var currentSpaces: Set<Int>? = {
+            guard CGDisplayIsAsleep(CGMainDisplayID()) == 0,
+                  (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool != true,
+                  AXIsProcessTrusted()
+            else { return nil }
+            let displays = CGSCopyManagedDisplaySpaces(windowServerConnection())?.takeRetainedValue() as? [[String: Any]] ?? []
+            return Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int })
+        }()
+        /// Each app's minimized windows' titles.
+        private var minimized: [pid_t: Set<String>] = [:]
+
+        func contains(_ window: WindowInfo) -> Bool {
+            guard !window.isOnScreen, let currentSpaces,
+                  NSRunningApplication(processIdentifier: window.ownerPID)?.isHidden == false
+            else { return false }
+            let spaces = CGSCopySpacesForWindows(windowServerConnection(), 7, [window.id] as CFArray)?.takeRetainedValue() as? [Int] ?? []
+            guard spaces.isEmpty || !currentSpaces.isDisjoint(with: spaces) else { return false }
+            return !minimizedTitles(window.ownerPID).contains(window.title)
+        }
+
+        private func minimizedTitles(_ pid: pid_t) -> Set<String> {
+            if let titles = minimized[pid] { return titles }
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value)
+            let titles = Set((value as? [AXUIElement] ?? []).compactMap { element -> String? in
+                var title: CFTypeRef?, isMinimized: CFTypeRef?
+                AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &isMinimized)
+                guard isMinimized as? Bool == true else { return nil }
+                AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title)
+                return title as? String ?? ""
+            })
+            minimized[pid] = titles
+            return titles
+        }
+    }
+
+    /// The window read was found hidden by its app (HiddenWindows), checked at most once a second: (window, time, hidden).
+    private var hiddenCheck: (window: CGWindowID, time: Date, hidden: Bool)?
+
+    private func isHidden(_ window: WindowInfo) -> Bool {
+        guard !window.isOnScreen else { return false }
+        if let check = hiddenCheck, check.window == window.id, OCRClock.now.timeIntervalSince(check.time) < 1 { return check.hidden }
+        let hidden = HiddenWindows().contains(window)
+        hiddenCheck = (window.id, OCRClock.now, hidden)
+        return hidden
+    }
 
     /// Lets the user pick the captured window and its areas. OCR stays as it is: the window is also what
     /// screenshots for cards capture.
@@ -840,9 +903,9 @@ final class OCRController {
             return
         }
         let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], target.windowID) as? [[String: Any]] ?? []
-        guard let info = list.first.flatMap(Self.windowInfo), info.id == target.windowID else {
-            // Closed: wait for the app to open a window again (e.g. a restarted game).
-            if bounds != nil { log("window closed") }
+        guard let info = list.first.flatMap(Self.windowInfo), info.id == target.windowID, !isHidden(info) else {
+            // Closed (or hidden by its app): wait for the app to open a window again (e.g. a restarted game).
+            if bounds != nil { log("window closed or hidden") }
             bounds = nil
             isWindowAvailable = false
             sendWindowState(visible: false)
