@@ -40,6 +40,7 @@
 import Foundation
 
 final class Hooks {
+    /// What MacPopup checks in the package's manifest (scripts/build-hooks.sh writes it there from here).
     static let protocolVersion = 1
 
     private let server: Server

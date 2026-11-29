@@ -14,7 +14,8 @@ import Security
 @MainActor
 final class TextHooks: ObservableObject {
     static let shared = TextHooks()
-    /// The package's protocol this MacPopup speaks (its manifest's "protocol", Hooks.protocolVersion in hooks/mac).
+    /// The package's protocol this MacPopup speaks (its manifest's "protocol", Hooks.protocolVersion in hooks/mac): how
+    /// it and the helper work together, raised when a package and a MacPopup of different builds no longer can.
     static let protocolVersion = 1
 
     struct Manifest {
@@ -304,10 +305,10 @@ final class TextHooks: ObservableObject {
         defer { try? manager.removeItem(at: staging) }
         try await Self.unzip(archive, to: staging)
         guard let data = try? Data(contentsOf: staging.appendingPathComponent("manifest.json")),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], object["format"] as? Int == 1 else {
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let packageProtocol = object["protocol"] as? Int else {
             throw Failure("This file isn’t a MacPopup hooks package.")
         }
-        let packageProtocol = object["protocol"] as? Int ?? 0
         if packageProtocol < Self.protocolVersion {
             throw Failure("This hooks package is too old for this version of MacPopup. Import a newer package.")
         }

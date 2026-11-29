@@ -10,14 +10,15 @@
 #                    release and Frida's frida-server (x86_64, for Agent's scripts), checked against their SHA-256,
 #                    with their licenses; shared with the Parallels VM
 #   Licenses/        Frida's license
-#   manifest.json    the package's format, protocol (Hooks.protocolVersion) and version, LunaTranslator's and Frida's
+#   manifest.json    the package's protocol (Hooks.protocolVersion) and version, LunaTranslator's and Frida's
 # Agent's scripts aren't in it: MacPopup downloads them from their repository (Settings → Text Hooks).
 #   LICENSE          MacPopup's (GPL-3), the helpers'
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(head -n 1 hooks/VERSION)"
-PROTOCOL=1
+PROTOCOL="$(sed -n 's/^ *static let protocolVersion = \([0-9][0-9]*\)$/\1/p' hooks/mac/Sources/macpopup-hooks/Hooks.swift)"
+[[ -n "$PROTOCOL" ]] || { echo "error: no protocolVersion in hooks/mac/Sources/macpopup-hooks/Hooks.swift" >&2; exit 1; }
 # The LunaTranslator release whose DLLs are used. Its C API changes now and then (see LunaHostDll.cpp), so a new one
 # is tested before it's put here.
 LUNA_VERSION="v12.1.4.2"
@@ -101,7 +102,6 @@ It includes frida-core $FRIDA_VERSION (wxWindows Library Licence, see Frida.txt)
 README
 cat > "$PACKAGE/manifest.json" <<MANIFEST
 {
-  "format": 1,
   "protocol": $PROTOCOL,
   "version": "$VERSION",
   "lunaTranslator": "$LUNA_VERSION",
