@@ -266,12 +266,12 @@ Choose the engine in *Settings → OCR → Text recognition engine*. Lines with 
 
 ### WebSocket + OCR Matching
 
-With a text hooker (WebSocket) and the OCR Overlay both running, and **Match and fix OCR with WebSocket text** on:
+With a text hooker (WebSocket) and the OCR Overlay both running, and **Match and fix OCR with incoming text** on:
 
 - You point at words where OCR found them on screen, while MacPopup replaces misread characters with the WebSocket
   line's exact text.
 - Partial lines, such as sentences split over pages, work too, as do games that show several lines at once (**Previous
-  WebSocket lines to match**).
+  lines to match**).
 - In Japanese, **Ignore furigana** leaves out the small readings above kanji, so they don't get in the way.
 
 ---
@@ -330,7 +330,7 @@ from them the line's own frame and audio, and can transcribe videos without subt
    Plugins*, and restart IINA. The plugin asks for access to files, which it needs for live streams and cookies.
 2. **Connect it**: Add `ws://localhost:6680` in *Settings → WebSockets* (the port can be changed in the plugin's
    settings). Each subtitle arrives like a text hooker's line: read it in the Floating Window, or hover the subtitles on
-   the video with the OCR Overlay and **Match and fix OCR with WebSocket text** on.
+   the video with the OCR Overlay and **Match and fix OCR with incoming text** on.
 3. **Clean screenshots and audio**: For these lines, `{screenshot}` is the line's middle frame without subtitles, at the
    video's size, and the **Sentence audio field** gets the line's audio, padded as set in *Settings → IINA Integration*
    (where **Use clean screenshots for cards** and **Use clean audio for cards** turn them off). Network streams work

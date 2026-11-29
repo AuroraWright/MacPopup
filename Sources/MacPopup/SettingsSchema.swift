@@ -348,7 +348,7 @@ enum SettingsSchema {
                 ),
                 SettingsField(
                     "continuousReconnect", "Automatically reconnect", .checkbox,
-                    hint: "Keeps trying to reconnect if a WebSocket disconnects (always active when “Match and fix OCR with WebSocket text” is used)."
+                    hint: "Keeps trying to reconnect if a WebSocket disconnects (always active when “Match and fix OCR with incoming text” is used)."
                 ),
                 SettingsField("showConnectionErrors", "Show connection error messages", .checkbox, hint: "Shows a message when a WebSocket can’t connect, or loses its connection."),
             ]),
@@ -498,17 +498,17 @@ enum SettingsSchema {
                         showIf: { $0["language"] as? String ?? "ja" == "ja" }
                     ),
                     SettingsField(
-                        "ocrUseWebsocket", "Match and fix OCR with WebSocket text", .checkbox,
-                        hint: "Scans when a WebSocket line arrives and replaces matching OCR text with the exact WebSocket text (also prevents duplicates in “Read text from OCR”).",
+                        "ocrUseWebsocket", "Match and fix OCR with incoming text", .checkbox,
+                        hint: "Scans when a WebSocket line arrives and replaces matching OCR text with the exact WebSocket text (also prevents duplicates in “Read text from OCR”). Also works with the built-in Text Hooks feature.",
                     ),
                     SettingsField(
-                        "ocrMatchThreshold", "Minimum WebSocket match", .number(min: 1, max: 100), unit: "%",
-                        hint: "Required similarity for OCR text to be replaced by a WebSocket line. Lower values fix heavier misreads but may match unrelated text.",
+                        "ocrMatchThreshold", "Minimum text match", .number(min: 1, max: 100), unit: "%",
+                        hint: "Required similarity for OCR text to be replaced by an incoming line. Lower values fix heavier misreads but may match unrelated text.",
                         showIf: { $0["ocrUseWebsocket"] as? Bool ?? true }
                     ),
                     SettingsField(
-                        "ocrEarlierLines", "Previous WebSocket lines to match", .number(min: 0, max: 100),
-                        hint: "For multi-line screens, also match up to this many earlier WebSocket lines (0 matches only the newest line).",
+                        "ocrEarlierLines", "Previous lines to match", .number(min: 0, max: 100),
+                        hint: "For multi-line screens, also match up to this many earlier incoming lines (0 matches only the newest line).",
                         showIf: { $0["ocrUseWebsocket"] as? Bool ?? true }
                     ),
                     SettingsField(

@@ -838,6 +838,7 @@ function syncSockets() {
 		}
 	}
 	const container = $('#socket-icons');
+	const settings = getSettings();
 	for (const url of urls) {
 		let socket = sockets.get(url);
 		if (!socket) {
@@ -848,14 +849,17 @@ function syncSockets() {
 		socket.render();
 		socket.subscribe();
 		container.append(socket.element);
-		// Not connected and not about to retry (e.g. disconnected by hand in the Floating Window). Only in the OCR
-		// overlay, which hides the buttons for reconnecting.
-		const settings = getSettings();
-		if (settings.ocrMode && matchesWebsocketLines(settings) && socket.state === 3 && socket.retryTimer === null) socket.connect();
 	}
 	if (hooksSocket) {
 		hooksSocket.render();
 		container.append(hooksSocket.element);
+	}
+	// Not connected and not about to retry (e.g. disconnected by hand in the Floating Window). Only in the OCR
+	// overlay, which hides the buttons for reconnecting.
+	if (settings.ocrMode && matchesWebsocketLines(settings)) {
+		for (const socket of allSockets()) {
+			if (socket.state === 3 && socket.retryTimer === null) socket.connect();
+		}
 	}
 	reportConnectedSockets();
 }
