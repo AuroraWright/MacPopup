@@ -233,14 +233,22 @@ final class VM {
         guard writeConfig(in: copy, addresses: VM.localAddresses().map { VM.text($0.address) }) else {
             return "couldn’t write MacPopupHooks.json"
         }
-        try? manager.removeItem(atPath: zip)
+        // Made beside the copy, then moved into place whole.
+        let made = staging.appendingPathComponent("MacPopupHooks.zip")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         // (No macOS metadata: ._ files in Windows.)
-        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", "--keepParent", copy, zip]
+        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", "--keepParent", copy, made.path]
         do { try process.run() } catch { return "couldn’t run ditto: \(error.localizedDescription)" }
         process.waitUntilExit()
-        return process.terminationStatus == 0 ? nil : "couldn’t make the zip"
+        guard process.terminationStatus == 0 else { return "couldn’t make the zip" }
+        try? manager.removeItem(atPath: zip)
+        do {
+            try manager.moveItem(at: made, to: URL(fileURLWithPath: zip))
+        } catch {
+            return "couldn’t save the zip: \(error.localizedDescription)"
+        }
+        return nil
     }
 
     /// An address of a private network (10/8, 172.16/12, 192.168/16, 169.254/16; IPv6 link-local and unique local),

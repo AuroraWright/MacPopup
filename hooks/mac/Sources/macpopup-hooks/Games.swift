@@ -11,7 +11,8 @@ final class Games {
         file = directory + "/games.json"
     }
 
-    private func all() -> [String: Any] {
+    /// Every game's entry, by path.
+    func all() -> [String: Any] {
         FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
     }
 

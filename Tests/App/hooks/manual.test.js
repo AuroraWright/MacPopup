@@ -1,4 +1,4 @@
-// Text hooks' manual setup (Settings → Text Hooks → Open the Windows helper by hand, as without prlctl on Parallels
+// Text hooks' manual setup (Settings → Text Hooks → Manage Windows helper manually, as without prlctl on Parallels
 // Standard), with the real hooks package's helper (built by
 // scripts/build-hooks.sh) and manual-driver.py as MacPopupHooks.exe in Windows: the helper waits for it, takes it only
 // from a private network, says it's of an older build than the package, saves the Windows helper's zip (Save Windows

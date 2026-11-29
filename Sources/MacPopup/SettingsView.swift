@@ -605,7 +605,7 @@ private struct FieldRow: View {
 // MARK: Controls
 
 /// A text field that saves when editing ends (Return or leaving it), not on every key.
-private struct CommitTextField: View {
+struct CommitTextField: View {
     let value: String
     var placeholder = ""
     var monospaced = false
@@ -841,7 +841,7 @@ private struct HooksPackageControl: View {
     }
 }
 
-/// Agent's scripts: those downloaded (when, with Update Scripts), or the folder chosen instead (its name, the whole
+/// Agent's scripts: those downloaded (when, with Update), or the folder chosen instead (its name, the whole
 /// path in the tooltip, orange when it's gone), Choose… and a button back to those downloaded.
 private struct HooksScriptsControl: View {
     let path: String
@@ -861,7 +861,7 @@ private struct HooksScriptsControl: View {
                         Text("Downloading…")
                     }
                 } else if let scripts = hooks.scripts {
-                    Label(scripts.date.map { "Downloaded, from \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
+                    Label(scripts.date.map { "Downloaded on \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
                           systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                         .help("Commit \(scripts.commit.prefix(7)) of github.com/\(TextHooks.scriptsRepository)")
@@ -869,12 +869,12 @@ private struct HooksScriptsControl: View {
                     Label("Not downloaded", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
                 }
                 if path.isEmpty {
-                    Button(hooks.scripts == nil ? "Download Scripts" : "Update Scripts") {
+                    Button(hooks.scripts == nil ? "Download" : "Update") {
                         Task { await hooks.updateScripts() }
                     }
                     .disabled(hooks.scriptsUpdating)
                 }
-                Button("Choose…", action: choose)
+                Button("Browse…", action: choose)
                 if !path.isEmpty {
                     Button("Use Downloaded") { set("") }
                 }

@@ -21,6 +21,10 @@
 //                                        thread, threadRemoved, output, info, hookInserted, emulatedGame. An ARM64
 //                                        program can't load LunaHook's DLLs: injectFailed with "reason": "arm64"
 //   {"cmd": "insertHookCode", "pid", "code"}, {"cmd": "detach", "pid"}
+//   {"cmd": "removeHookCode", "pid", "code"}  removes the hook code's hooks from the process, at every address
+//                                        LunaHost gave for it while this helper ran (hookInserted, threads' tp[1]),
+//                                        as LunaTranslator's Luna_RemoveHook: their threads go with them
+//                                        (threadRemoved); → {"event": "hookCodeRemoved", "pid", "code", "hooks"}
 //   {"cmd": "frida"}                     starts frida-server (beside the helper) on the helper's address, port 47111,
 //                                        with the token: → {"event": "frida", "address", "port"}
 //   {"cmd": "quit"}
@@ -173,6 +177,8 @@ static std::string ownAddress;
 static std::mutex processesLock;
 static std::set<DWORD> connected;
 static std::set<DWORD> requested;  // LunaHook asked for, connected or not yet
+// Each process's hooks by hook code: the addresses LunaHost gave, to remove them.
+static std::map<DWORD, std::map<std::wstring, std::set<uint64_t>>> hookAddresses;
 static void quit();
 
 // MARK: Loading DLLs into processes
@@ -326,11 +332,17 @@ static void onDisconnect(DWORD pid)
         std::lock_guard<std::mutex> guard(processesLock);
         connected.erase(pid);
         requested.erase(pid);
+        hookAddresses.erase(pid);
     }
     send("{\"event\":\"disconnect\",\"pid\":" + std::to_string(pid) + "}");
 }
 static void onThread(const wchar_t *hc, const char *hn, ThreadParam tp, bool embedable)
 {
+    if (hc && *hc)
+    {
+        std::lock_guard<std::mutex> guard(processesLock);
+        hookAddresses[tp.processId][hc].insert(tp.addr);
+    }
     send("{\"event\":\"thread\"," + threadJSON(hc, hn, tp) + ",\"embedable\":" + (embedable ? "true" : "false") + "}");
 }
 static void onThreadRemoved(const wchar_t *hc, const char *hn, ThreadParam tp)
@@ -347,6 +359,11 @@ static void onInfo(int type, const wchar_t *text)
 }
 static void onHookInserted(DWORD pid, uint64_t address, const wchar_t *hc)
 {
+    if (hc && *hc)
+    {
+        std::lock_guard<std::mutex> guard(processesLock);
+        hookAddresses[pid][hc].insert(address);
+    }
     send("{\"event\":\"hookInserted\",\"pid\":" + std::to_string(pid) + ",\"address\":\"" + std::to_string(address) + "\",\"hc\":" + quote(hc) + "}");
 }
 // Embedding translations into the game: not used.
@@ -505,6 +522,27 @@ static void command(const std::string &line)
     }
     else if (name == "insertHookCode" && host && field(line, "code", value))
         function<void (*)(DWORD, const wchar_t *)>("Luna_InsertHookCode")(pid, wide(value).c_str());
+    else if (name == "removeHookCode" && host && field(line, "code", value))
+    {
+        std::set<uint64_t> addresses;
+        {
+            std::lock_guard<std::mutex> guard(processesLock);
+            auto found = hookAddresses.find(pid);
+            if (found != hookAddresses.end())
+            {
+                auto code = found->second.find(wide(value));
+                if (code != found->second.end())
+                {
+                    addresses = code->second;
+                    found->second.erase(code);
+                }
+            }
+        }
+        for (uint64_t address : addresses)
+            function<void (*)(DWORD, uint64_t)>("Luna_RemoveHook")(pid, address);
+        send("{\"event\":\"hookCodeRemoved\",\"pid\":" + std::to_string(pid) + ",\"code\":" + quote(value) +
+             ",\"hooks\":" + std::to_string(addresses.size()) + "}");
+    }
     else if (name == "detach" && host)
         function<void (*)(DWORD)>("Luna_DetachProcess")(pid);
     else if (name == "frida")

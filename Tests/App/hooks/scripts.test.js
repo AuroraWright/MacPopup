@@ -1,5 +1,5 @@
-// Agent's scripts downloaded from their repository on GitHub (Update Scripts in Settings → Text Hooks), into the hooks'
-// data folder: the latest commit, with Agent's loader; a second update finds them up to date.
+// Agent's scripts downloaded from their repository on GitHub (Update in Settings → Text Hooks → Agent scripts), into
+// the hooks' data folder: the latest commit, with Agent's loader; a second update finds them up to date.
 // network
 // env: MACPOPUP_HOOKS_DIRECTORY=$RUN
 // timeout: 120

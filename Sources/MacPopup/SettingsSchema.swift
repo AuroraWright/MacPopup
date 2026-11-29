@@ -362,10 +362,10 @@ enum SettingsSchema {
                     ),
                     SettingsField(
                         "hooksAgentScripts", "Agent scripts", .hooksAgentScripts,
-                        hint: "Agent’s scripts, for hooking apps on this Mac: downloaded from their repository (github.com/0xDC00/scripts) with the hooks package, and again with Update Scripts. Or choose a folder of your own, such as the scripts folder of Agent’s data."
+                        hint: "Agent’s scripts, for hooking games with Agent: downloaded from their repository (github.com/0xDC00/scripts) with the hooks package, and again with Update. Or browse for a folder of your own, such as the scripts folder of Agent’s data."
                     ),
                     SettingsField(
-                        "hooksManualSetup", "Open the Windows helper by hand", .checkbox,
+                        "hooksManualSetup", "Manage Windows helper manually", .checkbox,
                         hint: "MacPopup then neither shares the helper with Windows nor starts it there, even with Parallels Desktop Pro or Business: save it below and open it in Windows yourself. Used from the next Select Hook… once nothing is hooked."
                     ),
                     SettingsField(

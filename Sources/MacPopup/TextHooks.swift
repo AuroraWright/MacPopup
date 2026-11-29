@@ -76,9 +76,88 @@ final class TextHooks: ObservableObject {
             var arch: String
             /// Its visible windows'.
             var titles: [String]
-            /// Hooked before.
+            /// Hooked before, then with that mode (luna or agent) and script.
             var remembered: Bool
+            var mode: String?
+            var script: String?
             var id: Int { pid }
+        }
+
+        /// A JSON value: an Agent script's option's.
+        enum Value: Decodable, Equatable {
+            case bool(Bool)
+            case number(Double)
+            case string(String)
+            case strings([String])
+            case null
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if container.decodeNil() {
+                    self = .null
+                } else if let bool = try? container.decode(Bool.self) {
+                    self = .bool(bool)
+                } else if let number = try? container.decode(Double.self) {
+                    self = .number(number)
+                } else if let string = try? container.decode(String.self) {
+                    self = .string(string)
+                } else {
+                    self = .strings((try? container.decode([String].self)) ?? [])
+                }
+            }
+
+            var string: String? {
+                if case .string(let string) = self { string } else { nil }
+            }
+
+            var number: Double? {
+                if case .number(let number) = self { number } else { nil }
+            }
+
+            /// As sent back in a command.
+            var json: Any {
+                switch self {
+                case .bool(let bool): bool
+                case .number(let number): number
+                case .string(let string): string
+                case .strings(let strings): strings
+                case .null: NSNull()
+                }
+            }
+        }
+
+        /// An Agent script's options (libUI.js), with their values.
+        struct Options: Decodable {
+            struct Item: Decodable, Identifiable {
+                struct Choice: Decodable {
+                    var value: String
+                    var label: String
+                }
+
+                var id: String
+                /// checkbox, number, text, select or button.
+                var type: String
+                var label: String
+                /// HTML.
+                var help: String
+                var value: Value
+                var choices: [Choice]?
+                var multiple: Bool
+                var readOnly: Bool
+            }
+
+            var title: String
+            /// HTML.
+            var description: String
+            var items: [Item]?
+        }
+
+        /// An Agent script's alert (ui.alert).
+        struct Alert: Decodable {
+            var type: String
+            /// HTML.
+            var message: String
+            var seq: Int
         }
 
         struct Game: Decodable {
@@ -90,10 +169,16 @@ final class TextHooks: ObservableObject {
             var state: String
             var message: String?
             var engine: String?
-            /// Agent's: the script's file, whether macOS asks for Developer Tools Access, whether a line came.
+            /// Agent's: the script's file, whether macOS asks for Developer Tools Access, whether its Local Network access
+            /// is waited for, whether a line came, whether the connection to the VM is being made again, the script's
+            /// options and its last alert.
             var script: String?
             var approval: Bool?
+            var network: Bool?
             var text: Bool?
+            var resuming: Bool?
+            var options: Options?
+            var alert: Alert?
         }
 
         struct TextThread: Decodable, Identifiable {

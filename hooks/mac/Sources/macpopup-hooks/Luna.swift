@@ -7,7 +7,8 @@
 // lines until none came for 0.1 s, in the order selected, one per line. The selection is kept in the game's entry in
 // games.json (see Games.swift):
 //   "threads": ["<hook code> ctx=<ctx> ctx2=<ctx2>" or "<hook code>", …], "hookCodes": ["<hook code>", …]
-// with the hook codes inserted on connecting (as LunaTranslator's needinserthookcode).
+// with the hook codes inserted on connecting (as LunaTranslator's needinserthookcode). Removing a hook code removes its
+// hooks from the game too (Windows' helper knows where LunaHost put them), and its threads, selected ones included.
 
 import Foundation
 
@@ -109,6 +110,22 @@ final class Luna {
         changed()
     }
 
+    /// Forgets a hook code and removes its hook and threads from the game (and from the selection).
+    func removeHookCode(_ code: String) {
+        guard hookCodes.contains(code) else { return }
+        hookCodes.removeAll { $0 == code }
+        threads.removeAll { $0.hc == code }
+        // (Its threads seen or not: "<hook code> ctx=… ctx2=…", or the code alone.)
+        selected.removeAll { $0 == code || $0.hasPrefix(code + " ctx=") }
+        games.update(path) {
+            $0["hookCodes"] = hookCodes
+            $0["threads"] = selected
+        }
+        inserted.remove(code)
+        if state == .connected { vm.send(["cmd": "removeHookCode", "pid": pid, "code": code]) }
+        changed()
+    }
+
     private func insertHookCodes() {
         guard state == .connected else { return }
         for code in hookCodes where !inserted.contains(code) {
@@ -180,6 +197,15 @@ final class Luna {
             changed()
         case "thread":
             _ = number(event)
+        case "threadRemoved":
+            guard let tp = event["tp"] as? [Any], tp.first as? Int == pid else { return }
+            let full = key(event).full
+            guard threads.contains(where: { $0.key == full }) else { return }
+            threads.removeAll { $0.key == full }
+            changed()
+        case "hookCodeRemoved":
+            guard isGame(event) else { return }
+            log("hook code removed from pid \(pid): \(event["hooks"] as? Int ?? 0) hook(s) in the game")
         case "output":
             let text = event["text"] as? String ?? ""
             guard let index = number(event) else { return }

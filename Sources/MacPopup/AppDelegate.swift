@@ -427,6 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
             let mode = game.mode == "luna" ? "LunaHook" : "Agent"
             switch game.state {
             case "attaching" where game.approval == true: return "Hooks: \(game.name) (\(mode)) waiting for Developer Tools Access"
+            case "attaching" where game.network == true: return "Hooks: \(game.name) (\(mode)) waiting for Local Network access"
+            case "connected" where game.resuming == true: return "Hooks: \(game.name) (\(mode)) waiting for Windows"
             case "connected": return "Hooks: \(game.name) (\(mode)) hooked"
             case "failed": return "Hooks: couldn’t hook \(game.name)"
             case "elevating": return "Hooks: \(game.name) (\(mode)) waiting for Windows’ administrator prompt"

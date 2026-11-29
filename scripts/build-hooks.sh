@@ -6,8 +6,9 @@
 #                    signed as build.sh signs the app (MACPOPUP_SIGN_IDENTITY or
 #                    .signing-identity), or with HOOKS_RELEASE=1 for notarization (a Developer ID certificate,
 #                    the hardened runtime and a secure timestamp; scripts/release-hooks.sh sets it)
-#   Windows/         the helper in Windows (hooks/windows, built with mingw-w64) and LunaTranslator's DLLs from its
-#                    release, checked against its SHA-256, with their licenses; shared with the Parallels VM
+#   Windows/         the helper in Windows (hooks/windows, built with mingw-w64), LunaTranslator's DLLs from its
+#                    release and Frida's frida-server (x86_64, for Agent's scripts), checked against their SHA-256,
+#                    with their licenses; shared with the Parallels VM
 #   Licenses/        Frida's license
 #   manifest.json    the package's format, protocol (Hooks.protocolVersion) and version, LunaTranslator's and Frida's
 # Agent's scripts aren't in it: MacPopup downloads them from their repository (Settings → Text Hooks).
@@ -27,6 +28,8 @@ LUNA_SHA256=093cebdee7476b1848b6d56730bb58860a775fd7ed3d3bbd747cc657e270cc55
 FRIDA_VERSION="16.7.19"
 FRIDA_SHA256=5de95aec89d35eab09820ddf0dbf59aa921620eb8bb47bb3987afcdf757be1dc
 FRIDA_LICENSE_SHA256=5ea1544b51a28bc823b03159190d4108f9fb4f4ef912389f5137c6d295e175b2
+# Its x86_64 frida-server, which hooks 32-bit and 64-bit games and runs in Windows 11 on Arm too.
+FRIDA_SERVER_SHA256=1a8d08f61ca04065b9ff3f23a6d89a4d90ef7e8ab4febf0e798dce0ae84a7805
 
 # fetch <url> <file> <sha256>: downloads url to file (kept in build/cache) unless it's there, and checks it.
 fetch() {
@@ -48,6 +51,9 @@ fetch "https://github.com/HIllya51/LunaTranslator/releases/download/$LUNA_VERSIO
 FRIDA_DEVKIT="build/cache/frida-core-devkit-$FRIDA_VERSION-macos-arm64.tar.xz"
 fetch "https://github.com/frida/frida/releases/download/$FRIDA_VERSION/frida-core-devkit-$FRIDA_VERSION-macos-arm64.tar.xz" \
     "$FRIDA_DEVKIT" "$FRIDA_SHA256"
+FRIDA_SERVER="build/cache/frida-server-$FRIDA_VERSION-windows-x86_64.exe.xz"
+fetch "https://github.com/frida/frida/releases/download/$FRIDA_VERSION/frida-server-$FRIDA_VERSION-windows-x86_64.exe.xz" \
+    "$FRIDA_SERVER" "$FRIDA_SERVER_SHA256"
 FRIDA_LICENSE="build/cache/frida-core-$FRIDA_VERSION-COPYING"
 fetch "https://raw.githubusercontent.com/frida/frida-core/$FRIDA_VERSION/COPYING" "$FRIDA_LICENSE" "$FRIDA_LICENSE_SHA256"
 if [[ "$(cat hooks/mac/Frida/version 2>/dev/null)" != "$FRIDA_VERSION" ]]; then
@@ -82,7 +88,11 @@ LunaHook32.dll, LunaHook64.dll, LunaHost64.dll, BakinClrHelper.dll and LunaTmpFo
 $LUNA_VERSION's, unmodified (GPL-3, see LunaTranslator.txt, with code from Textractor and MinHook):
 https://github.com/HIllya51/LunaTranslator/releases/tag/$LUNA_VERSION
 msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are Microsoft's Visual C++ runtime, as LunaTranslator ships it.
+frida-server.exe is Frida $FRIDA_VERSION's, unmodified (wxWindows Library Licence, see Frida.txt):
+https://github.com/frida/frida/releases/tag/$FRIDA_VERSION
 README
+xz -dc "$FRIDA_SERVER" > "$PACKAGE/Windows/frida-server.exe"
+cp "$FRIDA_LICENSE" "$PACKAGE/Windows/Licenses/Frida.txt"
 cp LICENSE "$PACKAGE/Windows/Licenses/MacPopup.txt"
 cp LICENSE "$PACKAGE/LICENSE"
 cp "$FRIDA_LICENSE" "$PACKAGE/Licenses/Frida.txt"

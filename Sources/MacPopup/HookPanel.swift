@@ -72,6 +72,10 @@ final class HookPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // Closing only hides the panel: its views are let go so a field being edited saves its value (on leaving it, or
+        // going away), as Return would.
+        window?.makeFirstResponder(nil)
+        window?.contentViewController = nil
         TextHooks.shared.isPanelOpen = false
     }
 }
@@ -85,6 +89,8 @@ private struct HookView: View {
     @State private var hookCode = ""
     @State private var scriptSearch = ""
     @State private var script: String?
+    /// The Windows program whose Agent script is being chosen.
+    @State private var agentProgram: TextHooks.State.Program?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -118,7 +124,12 @@ private struct HookView: View {
                         Text("\(game.name) is no longer hooked\(game.message.map { ": \($0)" } ?? "").").foregroundStyle(.secondary)
                     }
                     if let app = state.mac {
-                        scripts(state, app)
+                        scripts(state, for: app.name, chosen: app.script) { hooks.send(["cmd": "hook", "mode": "agent", "script": $0]) }
+                    } else if let program = agentProgram {
+                        scripts(state, for: program.name, chosen: program.script, back: { agentProgram = nil }) {
+                            hooks.send(["cmd": "hook", "pid": program.pid, "mode": "agent", "script": $0])
+                            agentProgram = nil
+                        }
                     } else {
                         programs(state)
                     }
@@ -209,7 +220,7 @@ private struct HookView: View {
                 HStack(spacing: 6) {
                     Text(program.name)
                     if program.remembered {
-                        Text("Hooked before").font(.caption).foregroundStyle(.secondary)
+                        Text(program.mode == "agent" ? "Hooked before (Agent)" : "Hooked before (LunaHook)").font(.caption).foregroundStyle(.secondary)
                     }
                     if program.arch == "arm64" {
                         Text("ARM64: can’t be hooked").font(.caption).foregroundStyle(.orange)
@@ -225,16 +236,35 @@ private struct HookView: View {
         .onAppear { if selection == nil { selection = preselected(programs) } }
         .onChange(of: state.programs.map(\.pid)) { if selection == nil { selection = preselected(shown(state.programs)) } }
         HStack {
-            Toggle("Show all programs", isOn: $showAll)
+            Toggle("Show all", isOn: $showAll)
             Spacer()
-            Button("Refresh") { hooks.send(["cmd": "programs"]) }
-            Button("Hook") {
+            Button("Refresh") {
+                forgetEnded(state)
+                hooks.send(["cmd": "programs"])
+            }
+            let program = programs.first { $0.pid == selection }
+            let ready = state.setup.state == "connected" && program != nil
+            // The way it was hooked before is the default.
+            Button("Agent Script…") {
+                forgetEnded(state)
+                script = nil
+                scriptSearch = ""
+                agentProgram = program
+            }
+            .disabled(!ready)
+            .keyboardShortcut(program?.mode == "agent" ? .defaultAction : nil)
+            Button("Hook with LunaHook") {
                 guard let selection else { return }
                 hooks.send(["cmd": "hook", "pid": selection])
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(state.setup.state != "connected" || !programs.contains { $0.pid == selection && $0.arch != "arm64" })
+            .keyboardShortcut(program?.mode == "agent" ? nil : .defaultAction)
+            .disabled(!ready || program?.arch == "arm64")
         }
+    }
+
+    /// "<game> is no longer hooked" goes once the user moves on (the helper forgets the game).
+    private func forgetEnded(_ state: TextHooks.State) {
+        if state.game?.state == "ended" { hooks.unhook() }
     }
 
     // MARK: Choosing the script (an app on this Mac)
@@ -249,23 +279,27 @@ private struct HookView: View {
         return [matching[first]] + matching.prefix(first) + matching.suffix(from: first + 1)
     }
 
-    @ViewBuilder private func scripts(_ state: TextHooks.State, _ app: TextHooks.State.MacApp) -> some View {
+    @ViewBuilder private func scripts(_ state: TextHooks.State, for name: String, chosen: String?, back: (() -> Void)? = nil,
+                                      hook: @escaping (String) -> Void) -> some View {
         let all = state.scripts ?? []
-        let scripts = shown(all, chosen: app.script)
-        Text("\(app.name): Agent script").font(.headline)
+        let scripts = shown(all, chosen: chosen)
+        Text("Agent: \(name)").font(.headline)
         TextField("Search the scripts (\(all.count))", text: $scriptSearch).textFieldStyle(.roundedBorder)
         List(scripts, selection: $script) { item in
             HStack(spacing: 6) {
                 Text(item.name)
-                if item.file == app.script {
+                if item.file == chosen {
                     Text("Chosen before").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .tag(item.file)
         }
         .listStyle(.bordered)
-        .onAppear { if script == nil { script = app.script } }
+        .onAppear { if script == nil { script = chosen } }
         HStack {
+            if let back {
+                Button("Back", action: back)
+            }
             if all.isEmpty {
                 Text("No Agent scripts: download them in Settings → Text Hooks → Agent scripts.").foregroundStyle(.secondary)
             }
@@ -273,7 +307,7 @@ private struct HookView: View {
             Button("Settings…") { openSettings("Text Hooks") }
             Button("Hook") {
                 guard let script else { return }
-                hooks.send(["cmd": "hook", "mode": "agent", "script": script])
+                hook(script)
             }
             .keyboardShortcut(.defaultAction)
             .disabled(!all.contains { $0.file == script })
@@ -285,7 +319,7 @@ private struct HookView: View {
     @ViewBuilder private func hooked(_ game: TextHooks.State.Game, _ state: TextHooks.State) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(game.name).font(.headline)
+                Text("\(game.mode == "agent" ? "Agent" : "LunaHook"): \(game.name)").font(.headline)
                 status(game, state).font(.callout).foregroundStyle(game.state == "failed" ? .orange : .secondary)
             }
             Spacer()
@@ -298,7 +332,19 @@ private struct HookView: View {
             if let file = game.script {
                 Text("Script: \(state.scripts?.first { $0.file == file }?.name ?? file)").font(.callout).foregroundStyle(.secondary)
             }
-            Spacer()
+            if let alert = game.alert {
+                Label(Self.plainText(alert.message), systemImage: alert.type == "error" || alert.type == "danger" ? "exclamationmark.triangle.fill" : "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(alert.type == "error" || alert.type == "danger" ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if game.state == "connected", let options = game.options {
+                AgentOptionsView(options: options) { id, value in
+                    hooks.send(["cmd": "option", "id": id, "value": value])
+                }
+            } else {
+                Spacer()
+            }
         } else if game.state == "connected" {
             threads(state)
             HStack {
@@ -306,6 +352,16 @@ private struct HookView: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(insertHookCode)
                 Button("Insert", action: insertHookCode).disabled(hookCode.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            // The codes inserted, kept for the game (inserted again each time it's hooked).
+            ForEach(state.hookCodes, id: \.self) { code in
+                HStack {
+                    Text(code).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Remove") { hooks.send(["cmd": "removeHookCode", "code": code]) }
+                        .controlSize(.small)
+                        .help("Removes the hook from the game, with its threads, and doesn’t insert it again")
+                }
             }
         } else {
             Spacer()
@@ -316,7 +372,10 @@ private struct HookView: View {
         switch game.state {
         case "attaching" where game.approval == true:
             Text("Confirm Developer Tools Access in macOS: it asks for an administrator’s name and password, once every 10 hours.")
-        case "attaching": Text("Attaching to the app…")
+        case "attaching" where game.network == true:
+            Text("Allow MacPopup to find devices on local networks when macOS asks: it reaches Windows that way. If it’s off, turn it on in System Settings → Privacy & Security → Local Network.")
+        case "attaching": Text("Attaching to the game…")
+        case "connected" where game.resuming == true: Text("Windows is away (paused?): the script continues once it’s back.")
         case "failed" where game.mode == "agent": Text(game.message ?? "Couldn’t hook the app.")
         case _ where game.mode == "agent":
             Text(game.text == true ? "Hooked: the script’s lines go to MacPopup." : "Hooked: play until the game shows text.")
@@ -330,6 +389,18 @@ private struct HookView: View {
                 Text("Hooked\(game.engine.map { " (\($0))" } ?? ""): tick the threads with the game’s text, in the order to show them.")
             }
         }
+    }
+
+    /// An Agent script's HTML (its options' help, its alerts) as plain text.
+    static func plainText(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func threads(_ state: TextHooks.State) -> some View {
@@ -364,5 +435,131 @@ private struct HookView: View {
         guard !code.isEmpty else { return }
         hooks.send(["cmd": "hookCode", "code": code])
         hookCode = ""
+    }
+}
+
+/// An Agent script's options (libUI.js), as its page in Agent shows them: checkboxes, numbers, texts, choices (several
+/// for a multiple one) and buttons, each with its help.
+private struct AgentOptionsView: View {
+    let options: TextHooks.State.Options
+    let set: (String, Any) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(options.title.isEmpty ? "Options" : options.title).font(.headline)
+            let description = HookView.plainText(options.description)
+            if !description.isEmpty {
+                Text(description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            // In a box like the threads' list, with the bottom faded while more options are below: overlay scroll bars
+            // don't show there are more.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(options.items ?? []) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            control(item).disabled(item.readOnly)
+                            let help = HookView.plainText(item.help)
+                            if !help.isEmpty {
+                                Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 4
+            } action: { _, below in
+                moreBelow = below
+            }
+            .overlay(alignment: .bottom) {
+                if moreBelow {
+                    ZStack(alignment: .bottom) {
+                        LinearGradient(colors: [Color(nsColor: .textBackgroundColor).opacity(0), Color(nsColor: .textBackgroundColor)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 36)
+                        Image(systemName: "chevron.compact.down").font(.title3).foregroundStyle(.secondary).padding(.bottom, 3)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor)))
+        }
+    }
+
+    @State private var moreBelow = false
+
+    @ViewBuilder private func control(_ item: TextHooks.State.Options.Item) -> some View {
+        switch (item.type, item.value) {
+        case ("checkbox", _):
+            Toggle(item.label, isOn: Binding(get: { item.value == .bool(true) }, set: { set(item.id, $0) }))
+                .toggleStyle(.checkbox)
+        case ("button", _):
+            Button(item.label) { set(item.id, NSNull()) }
+        case ("select", .strings(let selected)) where item.multiple:
+            Text(item.label)
+            ForEach(item.choices ?? [], id: \.value) { choice in
+                Toggle(choice.label, isOn: Binding(get: { selected.contains(choice.value) }, set: { on in
+                    let values = (item.choices ?? []).map(\.value).filter { $0 == choice.value ? on : selected.contains($0) }
+                    set(item.id, values)
+                }))
+                .toggleStyle(.checkbox)
+            }
+        case ("select", _):
+            Picker(item.label, selection: Binding(get: { item.value.string ?? "" }, set: { set(item.id, $0) })) {
+                ForEach(item.choices ?? [], id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .fixedSize()
+        case ("number", _):
+            LabeledContent(item.label) {
+                CommitNumberField(value: item.value.number ?? 0) { set(item.id, $0) }
+            }
+        default:
+            LabeledContent(item.label) {
+                CommitTextField(value: item.value.string ?? "", placeholder: "", monospaced: false, bordered: true) { set(item.id, $0) }
+            }
+        }
+    }
+}
+
+/// A number field that sends its value when edited (Return, leaving it, or the panel closed).
+private struct CommitNumberField: View {
+    let value: Double
+    let commit: (Double) -> Void
+    @State private var text = ""
+    /// What was sent last, until the value changes: sent once.
+    @State private var sent: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 90)
+            .focused($focused)
+            .onAppear { text = Self.format(value) }
+            .onChange(of: value) {
+                sent = nil
+                if !focused { text = Self.format(value) }
+            }
+            .onSubmit(save)
+            .onChange(of: focused) { if !focused { save() } }
+            .onDisappear(perform: save)
+    }
+
+    private func save() {
+        guard text != Self.format(value), text != sent else { return }
+        if let number = Double(text.trimmingCharacters(in: .whitespaces)) {
+            sent = text
+            commit(number)
+        } else {
+            text = Self.format(value)
+        }
+    }
+
+    private static func format(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
     }
 }

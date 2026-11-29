@@ -6,6 +6,10 @@
 //                                  is then sent: 「テストの台詞です。」
 //   {"cmd": "select", "threads"}   the selection; the first thread's next line is sent if it's selected
 //   {"cmd": "unhook"}              the game ended
+//   {"cmd": "hook", "pid": 7240, "mode": "agent", "script"}   Game.exe hooked with an Agent script instead, with two
+//                                  options (a checkbox, on, and a choice), and the script's line is sent:
+//                                  「エージェントで読んだ台詞。」
+//   {"cmd": "option", "id", "value"}   the option set
 // With --mac <pid>, an app on this Mac hooked with an Agent script instead:
 //   connected: the app (Test Game), two scripts, Game_B.js chosen before
 //   {"cmd": "hook", "mode": "agent", "script"}   attaching while macOS asks for Developer Tools Access, then hooked
@@ -33,6 +37,7 @@ let threads: [(key: String, name: String, hc: String, last: String)] = [
 ]
 var selected = ["HQ-8@5C970D:Game.exe ctx=1 ctx2=0"]
 var game: [String: Any]?
+var optionValues: [String: Any] = ["debateText": true, "speaker": "name"]
 
 func state() -> [String: Any] {
     if let macPid {
@@ -54,8 +59,9 @@ func state() -> [String: Any] {
             ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "arch": "x86", "titles": ["STEINS;GATE"], "remembered": true],
             ["pid": 4100, "name": "notepad.exe", "path": #"C:\Program Files\WindowsApps\Notepad\notepad.exe"#, "arch": "arm64", "titles": ["Untitled - Notepad"], "remembered": false],
         ],
+        "scripts": [["file": "Game_A.js", "name": "Game A"]],
         "game": game ?? NSNull(),
-        "threads": game == nil ? [] : threads.map { thread in
+        "threads": game == nil || game?["mode"] as? String == "agent" ? [] : threads.map { thread in
             ["key": thread.key, "name": thread.name, "hc": thread.hc, "last": thread.last, "order": selected.firstIndex(of: thread.key).map { $0 as Any } ?? NSNull()]
         },
         "hookCodes": [],
@@ -91,6 +97,15 @@ func command(_ command: [String: Any]) {
             send(["hooks": state()])
             queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「エージェントの台詞です。」", "source": "agent"]) }
         }
+    case "hook" where command["mode"] as? String == "agent":
+        game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "agent", "state": "connected",
+                "script": command["script"] ?? "", "text": false, "options": optionsState()]
+        send(["hooks": state()])
+        queue.asyncAfter(deadline: .now() + 0.5) { send(["sentence": "「エージェントで読んだ台詞。」", "source": "agent"]) }
+    case "option":
+        if let id = command["id"] as? String { optionValues[id] = command["value"] ?? NSNull() }
+        game?["options"] = optionsState()
+        send(["hooks": state()])
     case "hook":
         game = ["pid": 7240, "name": "Game.exe", "path": #"C:\Games\Game.exe"#, "mode": "luna", "state": "connected", "engine": "_5pb"]
         send(["hooks": state()])
@@ -107,6 +122,18 @@ func command(_ command: [String: Any]) {
     default:
         break
     }
+}
+
+func optionsState() -> [String: Any] {
+    [
+        "title": "Game", "description": "Configure <b>which</b> hooks are enabled.",
+        "items": [
+            ["id": "debateText", "type": "checkbox", "label": "Debate Text", "help": "Repeated text.<br>Maybe off.",
+             "value": optionValues["debateText"]!, "multiple": false, "readOnly": false],
+            ["id": "speaker", "type": "select", "label": "Speaker", "help": "", "value": optionValues["speaker"]!,
+             "choices": [["value": "name", "label": "Name"], ["value": "none", "label": "None"]], "multiple": false, "readOnly": false],
+        ],
+    ]
 }
 
 let parameters = NWParameters(tls: nil)

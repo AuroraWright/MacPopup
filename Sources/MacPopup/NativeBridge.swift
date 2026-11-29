@@ -321,11 +321,16 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             reply["mac"] = state?.mac.map { ["name": $0.name, "script": $0.script ?? NSNull()] as [String: Any] } ?? NSNull()
             reply["scripts"] = state?.scripts?.map(\.file) ?? []
             reply["approval"] = state?.game?.approval ?? NSNull()
+            reply["network"] = state?.game?.network ?? NSNull()
+            reply["mode"] = state?.game?.mode ?? NSNull()
+            let options: [[String: Any]] = state?.game?.options?.items?.map { ["id": $0.id, "value": $0.value.json] } ?? []
+            reply["options"] = options
             reply["agentScripts"] = hooks.scripts?.commit ?? NSNull()
             reply["scriptsMessage"] = hooks.scriptsMessage ?? NSNull()
             reply["scriptsLoader"] = FileManager.default.fileExists(atPath: TextHooks.scriptsDirectory.appendingPathComponent("libLoader.js").path)
             let threads: [[String: Any]] = state?.threads.map { ["key": $0.key, "order": $0.order ?? -1] } ?? []
             reply["threads"] = threads
+            reply["hookCodes"] = state?.hookCodes ?? []
             return reply
         case "websockets":
             host?.setConnectedWebsockets(body["connected"] as? [String] ?? [])
