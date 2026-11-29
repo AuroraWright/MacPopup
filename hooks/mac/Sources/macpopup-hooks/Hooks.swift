@@ -166,12 +166,21 @@ final class Hooks {
         fridaWaiting.append { [weak agent] place in
             guard let agent, !agent.isUnhooked else { return }
             if let place {
-                agent.start(in: place)
+                agent.start(in: place, restarted: true)
             } else {
                 agent.fail("Couldn’t start frida-server in Windows")
             }
         }
-        vm.send(["cmd": "frida"])
+        // A fresh frida-server: one kept running would keep the scripts of sessions this side couldn't end (unhooked
+        // while Windows was frozen, or this helper ended meanwhile) in their games for an hour, with their hooks, which
+        // the same script can't find again. (Only one game is hooked at a time: no other session to lose.)
+        vm.send(["cmd": "frida", "fresh": true])
+    }
+
+    /// Ends the game's Agent session before this helper ends (MacPopup closed its stdin), waiting up to 1.5 s, so the
+    /// VM's frida-server doesn't keep it.
+    func endSession() {
+        agent?.detachNow(within: 1.5)
     }
 
     private func makeAgent(pid: pid_t, name: String, path: String, script file: String) -> Agent {

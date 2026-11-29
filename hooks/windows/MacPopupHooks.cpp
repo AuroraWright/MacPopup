@@ -28,7 +28,9 @@
 //                                        as LunaTranslator's Luna_RemoveHook: their threads go with them
 //                                        (threadRemoved); → {"event": "hookCodeRemoved", "pid", "code", "hooks"}
 //   {"cmd": "frida"}                     starts frida-server (beside the helper) on the helper's address, port 47111,
-//                                        with the token: → {"event": "frida", "address", "port"}
+//                                        with the token: → {"event": "frida", "address", "port"}; with "fresh": true,
+//                                        a running one is ended first, and with it the Agent scripts it left in games
+//                                        (sessions it kept for a Mac that went away without ending them)
 //   {"cmd": "quit"}
 // and {"event": "quitInWindows"} when it's quit from its tray icon.
 
@@ -417,8 +419,18 @@ static bool listening(const std::string &address, int port)
     return result;
 }
 
-static void startFrida()
+static void startFrida(bool fresh)
 {
+    static std::mutex lock;
+    std::lock_guard<std::mutex> guard(lock);
+    if (fresh && fridaJob)
+    {
+        TerminateJobObject(fridaJob, 0);
+        CloseHandle(fridaJob);
+        fridaJob = nullptr;
+        for (int i = 0; i < 50 && listening(ownAddress, fridaPort); i++)
+            Sleep(100);
+    }
     if (!fridaJob)
     {
         // In a job ending with the helper, so frida-server doesn't outlive it.
@@ -551,7 +563,7 @@ static void command(const std::string &line)
     else if (name == "detach" && host)
         function<void (*)(DWORD)>("Luna_DetachProcess")(pid);
     else if (name == "frida")
-        std::thread(startFrida).detach();
+        std::thread(startFrida, field(line, "fresh", value) && value == "true").detach();
     else if (name == "quit")
         quit();
 }

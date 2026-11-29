@@ -86,6 +86,7 @@ server.start { port in
 // MacPopup holds the other end of stdin.
 Thread.detachNewThread {
     while FileHandle.standardInput.availableData.count > 0 {}
+    DispatchQueue.main.sync { hooks.endSession() }
     exit(0)
 }
 dispatchMain()

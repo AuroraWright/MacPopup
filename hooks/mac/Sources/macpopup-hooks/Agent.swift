@@ -86,7 +86,8 @@ final class Agent {
         self.emit = emit
     }
 
-    func start(in place: Place) {
+    /// restarted: frida-server was started again (its device, if made before, is gone).
+    func start(in place: Place, restarted: Bool = false) {
         self.place = place
         if case .mac = place {
             if Self.isTranslated(pid) {
@@ -103,6 +104,7 @@ final class Agent {
                 }
                 return
             }
+            if restarted { Self.forgetDevice(for: place) }
             guard let device = Self.device(for: place) else {
                 DispatchQueue.main.async {
                     self.fail(self.isRemote ? "Couldn’t connect to frida-server in Windows" : "Couldn’t start Frida on this Mac")
@@ -204,6 +206,17 @@ final class Agent {
             }
             frida_session_detach_sync(session, nil, nil)
         }
+    }
+
+    /// Detaches at once (for this helper's end), waiting up to that long.
+    func detachNow(within seconds: Double) {
+        unhooked = true
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            if let session { frida_session_detach_sync(session, nil, nil) }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + seconds)
     }
 
     var isUnhooked: Bool { unhooked }
