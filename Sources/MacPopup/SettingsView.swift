@@ -829,6 +829,9 @@ private struct HooksPackageControl: View {
                     ProgressView().controlSize(.small)
                     Text("Working…")
                 }
+            } else if let manifest = hooks.manifest, let problem = manifest.problem {
+                Label("Version \(manifest.version), incompatible", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    .help(problem)
             } else if let manifest = hooks.manifest {
                 Label("Version \(manifest.version)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     .help(manifest.lunaTranslator.isEmpty ? "" : "Includes LunaHook from LunaTranslator \(manifest.lunaTranslator)")

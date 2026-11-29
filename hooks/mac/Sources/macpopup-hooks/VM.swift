@@ -1,15 +1,17 @@
 // The Windows side: MacPopupHooks.exe (hooks/windows), the hooks package's helper in Windows, which connects to this
-// helper (port 47110) and says hello with the VM's token (<data>/vm-token, made once). The package's Windows folder
+// helper (port 47110) and says hello with the VM's token (<data>/vm-token, made once), its protocol and its package's
+// version. The package's Windows folder
 // holds it, LunaTranslator's DLLs and MacPopupHooks.json, where it finds the Mac and the token when opened by hand.
 //
 // With Parallels' prlctl (Pro and Business editions) and a running VM: the VM and its address come from prlctl, the
 // listener is on the Mac's address on the VM's network only, the Windows folder is shared with the VM as MacPopupHooks
 // (read-only), and the helper is started when none connects within 2.5 s: through prlctl exec, as the user logged
-// into Windows, copied to %LOCALAPPDATA%\MacPopupHooks first. A helper of another build (the folder's build-id) is
-// asked to quit and started again.
+// into Windows, copied to %LOCALAPPDATA%\MacPopupHooks first. A helper of another protocol or package version is
+// asked to quit and started again (any, with --replace: for working on it).
 //
 // Without (Parallels Standard), or with --manual: it listens on all addresses, for connections from private networks
-// only, and waits for a helper the user opened in Windows, from the folder or from a zip of it (export).
+// only, and waits for a helper the user opened in Windows, from the folder or from a zip of it (export). One of another
+// protocol is refused (and asked to quit, as it would connect again every 2 s).
 
 import Foundation
 import Network
@@ -30,7 +32,11 @@ final class VM {
 
     let port: UInt16 = 47110
     let token: String
-    let build: String
+    /// How this helper and MacPopupHooks.exe work together (windowsProtocol in hooks/windows/MacPopupHooks.cpp): raised
+    /// when they no longer can with one of another package.
+    static let windowsProtocol = 1
+    /// The hooks package's version (its manifest's), which MacPopupHooks.exe has too.
+    let version: String
     let folder: String
     let share = #"\\Mac\MacPopupHooks"#
     /// The Parallels VM, when the helper is started through prlctl.
@@ -38,13 +44,13 @@ final class VM {
     private var macAddress: String?
     /// No prlctl: the user opens the helper in Windows.
     let manual: Bool
+    /// With prlctl: the helper running in Windows is replaced whatever its version.
+    let alwaysReplace: Bool
 
     private let queue = DispatchQueue(label: "macpopup-hooks.vm")
     private var listener: NWListener?
     private var connection: NWConnection?
     private var hello: [String: Any]?
-    /// The build of the helper connected in Windows, if one is.
-    var runningBuild: String? { queue.sync { connection == nil ? nil : hello?["build"] as? String } }
     private let helloSignal = DispatchSemaphore(value: 0)
     /// The setup is done: later hellos are reconnections.
     private var started = false
@@ -56,10 +62,12 @@ final class VM {
     var onEvent: ([String: Any]) -> Void = { _ in }
     var onReconnect: () -> Void = {}
 
-    init(folder: String, dataDirectory: String, manual: Bool = false) {
+    init(folder: String, dataDirectory: String, manual: Bool = false, alwaysReplace: Bool = false) {
         self.folder = folder
         self.manual = manual
-        build = (try? String(contentsOfFile: folder + "/build-id", encoding: .utf8)) ?? ""
+        self.alwaysReplace = alwaysReplace
+        let manifest = FileManager.default.contents(atPath: (folder as NSString).deletingLastPathComponent + "/manifest.json")
+        version = (manifest.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["version"] as? String ?? ""
         let tokenPath = dataDirectory + "/vm-token"
         if let saved = try? String(contentsOfFile: tokenPath, encoding: .utf8), saved.count >= 32 {
             token = saved.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -126,9 +134,7 @@ final class VM {
             log("no prlctl: waiting on port \(port) for MacPopupHooks.exe, opened in Windows")
             report(.waiting("Open MacPopupHooks.exe in Windows"))
             helloSignal.wait()
-            if let running = hello?["build"] as? String, running != build {
-                log("build \(running) running in Windows, \(build) here")
-            }
+            log("connected, MacPopupHooks \(hello?["version"] as? String ?? "?")")
             queue.sync { started = true }
             report(.connected)
             return
@@ -141,8 +147,10 @@ final class VM {
                 return
             }
         }
-        if let running = hello?["build"] as? String, running != build {
-            log("build \(running) running in Windows, \(build) in the package: replacing it")
+        // (Not one started just now.)
+        if let hello, VM.mismatch(hello) != nil || hello["version"] as? String != version || (alwaysReplace && launcher == nil) {
+            log("MacPopupHooks \(hello["version"] as? String ?? "?") (protocol \(hello["protocol"] as? Int ?? 0)) running in Windows, "
+                + "\(version) in the package: replacing it")
             report(.waiting("Updating MacPopupHooks in \(vm)"))
             send(["cmd": "quit"])
             Thread.sleep(forTimeInterval: 1)
@@ -151,9 +159,13 @@ final class VM {
                 report(.failed("MacPopupHooks didn’t start in \(vm)"))
                 return
             }
+            if let hello = self.hello, let problem = VM.mismatch(hello) {
+                report(.failed(problem))
+                return
+            }
         }
         launcher?.terminate()
-        log("connected, build \(hello?["build"] as? String ?? "?")")
+        log("connected, MacPopupHooks \(hello?["version"] as? String ?? "?")")
         queue.sync { started = true }
         report(.connected)
     }
@@ -347,7 +359,7 @@ final class VM {
         guard let vm, let macAddress else { return }
         log("starting MacPopupHooks in \(vm)")
         let local = #"%LOCALAPPDATA%\MacPopupHooks"#
-        let command = #"xcopy /D /Y /Q /I /C "\#(share)" "\#(local)" >nul & start "" "\#(local)\MacPopupHooks.exe" --mac \#(macAddress):\#(port) --token \#(token) --build \#(build)"#
+        let command = #"xcopy /D /Y /Q /I /C "\#(share)" "\#(local)" >nul & start "" "\#(local)\MacPopupHooks.exe" --mac \#(macAddress):\#(port) --token \#(token)"#
         // Not waited for: the helper connects when it's up.
         let process = Process()
         process.executableURL = URL(fileURLWithPath: prlctlPath)
@@ -402,6 +414,15 @@ final class VM {
                             connection.cancel()
                             return
                         }
+                        // (Before the setup's done with prlctl, the setup replaces it.)
+                        if self.vm == nil || self.started, let problem = VM.mismatch(object) {
+                            log("refused MacPopupHooks \(object["version"] as? String ?? "?") (protocol \(object["protocol"] as? Int ?? 0)) "
+                                + "from \(connection.endpoint)")
+                            let quit = (try? JSONSerialization.data(withJSONObject: ["cmd": "quit"])) ?? Data()
+                            connection.send(content: quit + Data([10]), completion: .contentProcessed { _ in connection.cancel() })
+                            self.report(.failed(problem))
+                            return
+                        }
                         greeted = true
                         let again = self.started
                         self.connection?.cancel()
@@ -441,6 +462,18 @@ final class VM {
         queue.async {
             self.connection?.send(content: json + Data([10]), completion: .contentProcessed { _ in })
         }
+    }
+
+    /// Why the helper in Windows that said `hello` can't be used with this one, if it can't: another protocol.
+    private static func mismatch(_ hello: [String: Any]) -> String? {
+        let other = hello["protocol"] as? Int ?? 0
+        if other < windowsProtocol {
+            return "MacPopupHooks in Windows is too old for this hooks package. Save the Windows helper again in Settings → Text Hooks, extract and run it again in Windows."
+        }
+        if other > windowsProtocol {
+            return "MacPopupHooks in Windows is from a newer hooks package. Save the Windows helper again in Settings → Text Hooks, extract and run it again in Windows."
+        }
+        return nil
     }
 }
 

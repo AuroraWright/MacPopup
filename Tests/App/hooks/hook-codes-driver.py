@@ -58,7 +58,7 @@ def listening():
 
 wait_for('the helper listening on port 47110', listening)
 windows = connect(addresses[0])
-windows.sendall((json.dumps({'hello': 'MacPopupHooks', 'token': secret, 'build': '20000101000000', 'address': addresses[0]}) + '\n').encode())
+windows.sendall((json.dumps({'hello': 'MacPopupHooks', 'token': secret, 'protocol': 1, 'version': 'test', 'address': addresses[0]}) + '\n').encode())
 windows.settimeout(60)
 
 

@@ -21,6 +21,8 @@ final class TextHooks: ObservableObject {
     struct Manifest {
         var version: String
         var lunaTranslator: String
+        /// Why it can't be used by this MacPopup (another protocol), if it can't.
+        var problem: String?
     }
 
     /// Agent's scripts as downloaded: the repository's commit, and when it was made.
@@ -48,8 +50,6 @@ final class TextHooks: ObservableObject {
             var manual: Bool?
             /// It was quit in Windows, so it won't connect again by itself.
             var quit: Bool?
-            /// In manual mode, the helper in Windows is from another hooks package.
-            var outdated: Bool?
             /// For an app on this Mac: no VM.
             var mac: Bool?
         }
@@ -288,7 +288,19 @@ final class TextHooks: ObservableObject {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let version = object["version"] as? String else { return nil }
-        return Manifest(version: version, lunaTranslator: object["lunaTranslator"] as? String ?? "")
+        return Manifest(version: version, lunaTranslator: object["lunaTranslator"] as? String ?? "",
+                        problem: protocolProblem(object["protocol"] as? Int ?? 0))
+    }
+
+    /// Why a package of `packageProtocol` can't be used by this MacPopup, if it can't.
+    private static func protocolProblem(_ packageProtocol: Int) -> String? {
+        if packageProtocol < protocolVersion {
+            return "This hooks package is too old for this version of MacPopup. Import a newer package."
+        }
+        if packageProtocol > protocolVersion {
+            return "This hooks package requires a newer version of MacPopup. Update MacPopup or import an older package."
+        }
+        return nil
     }
 
     struct Failure: LocalizedError {
@@ -309,12 +321,7 @@ final class TextHooks: ObservableObject {
               let packageProtocol = object["protocol"] as? Int else {
             throw Failure("This file isn’t a MacPopup hooks package.")
         }
-        if packageProtocol < Self.protocolVersion {
-            throw Failure("This hooks package is too old for this version of MacPopup. Import a newer package.")
-        }
-        if packageProtocol > Self.protocolVersion {
-            throw Failure("This hooks package requires a newer version of MacPopup. Update MacPopup or import an older package.")
-        }
+        if let problem = Self.protocolProblem(packageProtocol) { throw Failure(problem) }
         if let problem = Self.verify(staging.appendingPathComponent("macpopup-hooks")) {
             throw Failure(problem)
         }
@@ -497,8 +504,13 @@ final class TextHooks: ObservableObject {
         }
         // (Also when the start fails: Try Again starts it again.)
         self.mode = mode
-        guard manifest != nil else {
+        guard let manifest else {
             problem = "Import the hooks package in Settings → Text Hooks first."
+            return
+        }
+        // (An older MacPopup's package, say, kept when MacPopup was updated.)
+        if let problem = manifest.problem {
+            self.problem = problem
             return
         }
         if let problem = Self.verify(Self.helper) {
@@ -520,6 +532,10 @@ final class TextHooks: ObservableObject {
             // Opened by hand in Windows (Settings → Text Hooks, or MACPOPUP_HOOKS_MANUAL=1 in test runs).
             if settings["hooksManualSetup"] as? Bool == true || DevelopmentEnvironment["MACPOPUP_HOOKS_MANUAL"] == "1" {
                 arguments.append("--manual")
+            }
+            // For working on the Windows helper: replaced whenever it's started this way, even of the same version.
+            if DevelopmentEnvironment["MACPOPUP_HOOKS_REPLACE"] == "1" {
+                arguments.append("--replace")
             }
         case .mac(let pid):
             arguments += ["--mac", String(pid)]
@@ -570,7 +586,7 @@ final class TextHooks: ObservableObject {
             problem = "Couldn’t start the hooks helper: \(error.localizedDescription)"
             return
         }
-        DebugLog.note("hooks: helper started (package \(manifest?.version ?? "?"), \(mode))")
+        DebugLog.note("hooks: helper started (package \(manifest.version), \(mode))")
         self.process = process
         self.input = input
         isRunning = true
@@ -682,8 +698,8 @@ final class TextHooks: ObservableObject {
     /// Saves the Windows helper as a zip to open by hand in Windows (Parallels Standard): the package's Windows folder,
     /// with this Mac's addresses and the VM's token.
     func exportWindowsHelper(to archive: URL) async throws {
-        guard manifest != nil else { throw Failure("Import the hooks package first.") }
-        if let problem = Self.verify(Self.helper) { throw Failure(problem) }
+        guard let manifest else { throw Failure("Import the hooks package first.") }
+        if let problem = manifest.problem ?? Self.verify(Self.helper) { throw Failure(problem) }
         try? FileManager.default.createDirectory(at: Self.dataDirectory, withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = Self.helper

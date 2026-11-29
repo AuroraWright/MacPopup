@@ -37,7 +37,7 @@ do {
     while let argument = iterator.next() {
         guard argument.hasPrefix("--") else { fatal("unexpected argument \(argument)") }
         let name = String(argument.dropFirst(2))
-        if name == "manual" {
+        if name == "manual" || name == "replace" {
             arguments[name] = ""
             continue
         }
@@ -46,7 +46,7 @@ do {
     }
 }
 guard let package = arguments["package"], let data = arguments["data"] else {
-    fatal("usage: macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid> | --manual | --mac <pid>] [--scripts <folder>] | --export <zip>")
+    fatal("usage: macpopup-hooks --package <folder> --data <folder> [--vm <name or uuid> [--replace] | --manual | --mac <pid>] [--scripts <folder>] | --export <zip>")
 }
 let windowsFolder = URL(fileURLWithPath: package).standardizedFileURL.appendingPathComponent("Windows").path
 if let zip = arguments["export"] {
@@ -74,7 +74,8 @@ setenv("TMPDIR", temporary, 1)
 frida_init()
 
 let server = Server(token: token)
-let vm = mac == nil ? VM(folder: windowsFolder, dataDirectory: data, manual: arguments["manual"] != nil) : nil
+let vm = mac == nil
+    ? VM(folder: windowsFolder, dataDirectory: data, manual: arguments["manual"] != nil, alwaysReplace: arguments["replace"] != nil) : nil
 let hooks = Hooks(server: server, vm: vm, mac: mac, scriptsDirectory: scripts, games: Games(directory: data))
 server.start { port in
     print("{\"port\": \(port)}")

@@ -4,9 +4,8 @@
 //   "protocol": 1
 //   "setup": {"state": "starting" | "waiting" | "connected" | "failed", "message", "vm", "manual", "quit"}   Windows'
 //            helper: vm is the Parallels VM (null in manual mode, when the user opens the helper in Windows), quit
-//            whether it was quit there (from its icon), so that it won't connect again by itself, outdated whether the
-//            helper connected in manual mode is of another build than the package's (to save and open again); for an
-//            app on this Mac (--mac), {"state": "connected", "mac": true}
+//            whether it was quit there (from its icon), so that it won't connect again by itself; for an app on this
+//            Mac (--mac), {"state": "connected", "mac": true}
 //   "mac": {"pid", "name", "path", "script"}   the app on this Mac to hook (--mac), with the script chosen for it before
 //   "scripts": [{"file", "name"}, …]   Agent's scripts in the scripts folder (not its libraries, lib*, or tools, _*),
 //              by file name, with their names as Agent shows them
@@ -286,11 +285,6 @@ final class Hooks {
         var state: [String: Any] = ["protocol": Self.protocolVersion, "programs": listed, "scripts": scripts]
         var setup: [String: Any] = ["vm": vm?.vm ?? NSNull(), "manual": vm != nil && vm?.vm == nil, "quit": self.setup == .quit,
                                     "mac": mac != nil]
-        if let vm {
-            setup["outdated"] = vm.vm == nil && vm.runningBuild.map { $0 != vm.build } == true
-        } else {
-            setup["outdated"] = false
-        }
         if let mac {
             state["mac"] = ["pid": Int(mac.pid), "name": mac.name, "path": mac.path,
                             "script": games.entry(mac.path)["script"] as? String ?? NSNull()]

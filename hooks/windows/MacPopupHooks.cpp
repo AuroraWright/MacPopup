@@ -6,12 +6,13 @@
 // when this helper ends). Its icon in the taskbar's notification area shows whether it's connected; right-clicking it
 // offers Start with Windows (HKCU Run, with no arguments) and Quit.
 //
-//   MacPopupHooks.exe [--mac <address>:<port> --token <token> --build <id>]
+//   MacPopupHooks.exe [--mac <address>:<port> --token <token>]
 //   MacPopupHooks.exe --inject <pid> <dll>   loads a DLL into a process (MacPopupHooks32.exe for 32-bit ones);
 //                                            exit code 0, or 5 when the process needs administrator rights
 //
-// The connection carries JSON, one object per line. The helper first sends {"hello": "MacPopupHooks", "token", "build",
-// "address"} (address: its own on the VM's network), then events; the Mac helper sends commands:
+// The connection carries JSON, one object per line. The helper first sends {"hello": "MacPopupHooks", "token",
+// "protocol", "version", "address"} (protocol: windowsProtocol below; version: the hooks package's; address: its own on
+// the VM's network), then events; the Mac helper sends commands:
 //   {"cmd": "processes"}                 → {"event": "processes", "processes": [{"pid", "name", "path", "bits", "arch",
 //                                        "titles"}, …]}: arch is x86, x64 or arm64 (the code it runs, "" when unknown),
 //                                        titles those of its visible windows
@@ -46,7 +47,10 @@
 #include <algorithm>
 
 static std::wstring directory;  // the helper's folder, with LunaHost64.dll etc.
-static std::string token, build;
+static std::string token;
+// How this helper and the Mac helper work together (VM.windowsProtocol in hooks/mac): raised when they no longer can
+// with one of another package.
+static const int windowsProtocol = 1;
 
 // MARK: Strings and JSON
 
@@ -708,7 +712,8 @@ static void serve(std::vector<std::string> addresses, int port)
                 std::lock_guard<std::mutex> guard(sendLock);
                 connection = s;
             }
-            send("{\"hello\":\"MacPopupHooks\",\"token\":" + quote(token) + ",\"build\":" + quote(build) + ",\"address\":" + quote(ownAddress) + "}");
+            send("{\"hello\":\"MacPopupHooks\",\"token\":" + quote(token) + ",\"protocol\":" + std::to_string(windowsProtocol)
+                 + ",\"version\":" + quote(MACPOPUP_HOOKS_VERSION) + ",\"address\":" + quote(ownAddress) + "}");
             PostMessageW(window, WM_STATUS, 1, 0);
             std::string pending;
             char buffer[4096];
@@ -792,22 +797,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         }
         else if (name == L"--token")
             token = utf8(arguments[i + 1]);
-        else if (name == L"--build")
-            build = utf8(arguments[i + 1]);
     }
     startedByHand = addresses.empty();
-    if (build.empty())
-    {
-        HANDLE file = CreateFileW((directory + L"\\build-id").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        char text[64] = "";
-        DWORD size = 0;
-        if (file != INVALID_HANDLE_VALUE)
-        {
-            ReadFile(file, text, sizeof text - 1, &size, nullptr);
-            CloseHandle(file);
-        }
-        build.assign(text, size);
-    }
     if (startedByHand && !readConfig(addresses, port))
     {
         MessageBoxW(nullptr, L"MacPopupHooks.json wasn\u2019t found beside MacPopupHooks.exe.\n\n"

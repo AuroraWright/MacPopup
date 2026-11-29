@@ -108,15 +108,6 @@ private struct HookView: View {
                 if state.setup.state != "connected" {
                     setup(state.setup)
                 }
-                if state.setup.outdated == true {
-                    HStack {
-                        Label("MacPopupHooks in Windows doesn’t match this hooks package. Save the Windows helper again and replace the extracted folder.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Open Settings") { openSettings("Text Hooks") }
-                    }
-                }
                 if let game = state.game, game.state != "ended" {
                     hooked(game, state)
                 } else {
@@ -147,7 +138,8 @@ private struct HookView: View {
     }
 
     private var unsupported: String? {
-        guard hooks.manifest != nil else { return "Import the hooks package in Settings → Text Hooks first." }
+        guard let manifest = hooks.manifest else { return "Import the hooks package in Settings → Text Hooks first." }
+        if let problem = manifest.problem { return problem }
         switch target?.kind {
         case nil: return "Select a captured window first (a game, Mac app, Parallels VM, or Coherence window)."
         default: return nil
@@ -159,7 +151,10 @@ private struct HookView: View {
         case "failed":
             HStack {
                 Label(setup.message ?? "Couldn’t reach Windows", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
+                // (Opened by hand: a helper refused in Windows is replaced from Settings.)
+                if setup.manual == true { Button("Settings…") { openSettings("Text Hooks") } }
                 Button("Try Again") { hooks.restart() }
             }
         case "waiting" where setup.manual == true:
@@ -171,7 +166,7 @@ private struct HookView: View {
                 }
                 Text("Extract the zip saved via Settings → Text Hooks → Save Windows Helper… and open MacPopupHooks.exe in Windows.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Open Settings") { openSettings("Text Hooks") }
+                Button("Settings…") { openSettings("Text Hooks") }
             }
         case "waiting" where setup.quit == true:
             HStack {

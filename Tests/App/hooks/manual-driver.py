@@ -1,8 +1,8 @@
 # manual-driver.py, for manual.test.js: plays MacPopupHooks.exe in Windows against the real Mac helper in manual mode
 # (port 47110, the token in $RUN/HooksData/vm-token): a connection from 127.0.0.1 is refused even with the token
-# (only private networks may connect); one from this Mac's address on a private network, with an older build, is
-# taken and answers the process list; once the page saved the Windows helper ($RUN/export.zip), checks the zip; then
-# quits as from the tray icon.
+# (only private networks may connect); one from this Mac's address on a private network that's too old (no protocol)
+# is asked to quit and refused; one of protocol 1 is taken and answers the process list; once the page saved the
+# Windows helper ($RUN/export.zip), checks the zip; then quits as from the tray icon.
 import ipaddress, json, os, re, socket, subprocess, sys, time, zipfile
 sys.dont_write_bytecode = True  # (no __pycache__ in the repo)
 sys.path.insert(0, os.environ['HARNESS'] + '/tools')
@@ -38,8 +38,11 @@ def connect(address):
     return s
 
 
-def hello(s, secret, build):
-    s.sendall((json.dumps({'hello': 'MacPopupHooks', 'token': secret, 'build': build, 'address': s.getsockname()[0]}) + '\n').encode())
+def hello(s, secret, protocol=1):
+    greeting = {'hello': 'MacPopupHooks', 'token': secret, 'version': 'test', 'address': s.getsockname()[0]}
+    if protocol is not None:
+        greeting['protocol'] = protocol
+    s.sendall((json.dumps(greeting) + '\n').encode())
 
 
 def closed(s, timeout=5):
@@ -79,7 +82,7 @@ def page_said(text):
 wait_for('the page to see the helper waiting', lambda: page_said('TEST ok it waits for the helper opened in Windows'))
 
 local = connect('127.0.0.1')
-hello(local, secret, '20000101000000')
+hello(local, secret)
 check(closed(local), 'a connection from 127.0.0.1 is refused, token or not')
 local.close()
 
@@ -87,8 +90,21 @@ addresses = [a for a in re.findall(r'inet (\d+\.\d+\.\d+\.\d+)', subprocess.run(
              if ipaddress.ip_address(a).is_private and not ipaddress.ip_address(a).is_loopback]
 if not check(bool(addresses), f'this Mac has an address on a private network ({addresses})'):
     sys.exit(0)
+old = connect(addresses[0])
+hello(old, secret, None)
+old.settimeout(5)
+try:
+    answer = old.recv(4096)
+except OSError:
+    answer = b''
+equal(json.loads(answer.split(b'\n')[0] or b'{}'), {'cmd': 'quit'}, 'a helper too old (no protocol) is asked to quit')
+check(closed(old), 'and refused')
+old.close()
+log('DRIVER old refused')
+wait_for('the page to see it refused', lambda: page_said('TEST ok the setup fails for a helper too old'))
+
 windows = connect(addresses[0])
-hello(windows, secret, '20000101000000')
+hello(windows, secret)
 log('DRIVER connected')
 windows.settimeout(10)
 pending = b''

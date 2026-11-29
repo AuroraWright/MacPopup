@@ -324,7 +324,6 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             reply["status"] = AppDelegate.shownHooksStatus ?? NSNull()
             reply["manual"] = state?.setup.manual ?? NSNull()
             reply["quit"] = state?.setup.quit ?? NSNull()
-            reply["outdated"] = state?.setup.outdated ?? NSNull()
             reply["game"] = state?.game?.state ?? NSNull()
             reply["programs"] = state?.programs.map(\.name) ?? []
             reply["mac"] = state?.mac.map { ["name": $0.name, "script": $0.script ?? NSNull()] as [String: Any] } ?? NSNull()
