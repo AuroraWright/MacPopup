@@ -10,8 +10,8 @@ It has two ways to read:
 
 - **Floating Window** *(inspired by [JL](https://github.com/rampaa/JL) and
   [texthooker-ui](https://github.com/Renji-XD/texthooker-ui))*: Shows lines in a floating text box you can customize.
-  They come from WebSockets (from tools such as Textractor, Agent or LunaTranslator), your clipboard, OCR of a game's
-  window, or its voices.
+  They come from MacPopup's built-in text hooks, WebSockets (from tools such as Textractor, Agent or LunaTranslator),
+  your clipboard, OCR of a game's window, or its voices.
 - **OCR Overlay** *(inspired by [meikipop](https://github.com/rtr46/meikipop) and
   [GameSentenceMiner](https://github.com/bpwhelan/GameSentenceMiner))*: Reads the text straight from any game or app
   window, so you can point at words right on screen. It uses Apple Live Text,
@@ -32,6 +32,7 @@ API](https://github.com/yomidevs/yomitan-api), which MacPopup can install for yo
 - [Looking Up Words and Using Popups](#looking-up-words-and-using-popups)
 - [Game Controllers](#game-controllers)
 - [OCR Overlay](#ocr-overlay)
+- [Text Hooks](#text-hooks)
 - [Anki Integration](#anki-integration)
 - [Experimental iPhone App](#experimental-iphone-app)
 - [Reporting Problems](#reporting-problems)
@@ -92,8 +93,8 @@ Instead of setting MacPopup up from scratch, click **Import** at the bottom of t
 
 ## Floating Window
 
-The Floating Window shows lines from every WebSocket in *Settings → WebSockets* (`ws://localhost:6677` by default), as
-plain text or texthooker-ui JSON (`{"sentence": "..."}`).
+The Floating Window shows lines from [Text Hooks](#text-hooks) and every WebSocket in *Settings → WebSockets*
+(`ws://localhost:6677` by default, as plain text or texthooker-ui JSON `{"sentence": "..."}`).
 
 ### The Text Box
 
@@ -111,8 +112,8 @@ plain text or texthooker-ui JSON (`{"sentence": "..."}`).
 - **Read text from OCR** (*Settings → Floating Window*, or the **OCR** button): Reads your dialogue area with OCR, like
   a text hooker, or the whole window if you haven't drawn one (see [Selecting a Window and Capture
   Areas](#selecting-a-window-and-capture-areas)). As a page fills up, as in visual novels, each new sentence becomes a
-  line, skipping lines that already came over WebSocket; lines read in the OCR Overlay are added too. A hidden window
-  may not be readable.
+  line, skipping lines that already came from Text Hooks or a WebSocket; lines read in the OCR Overlay are added too. A
+  hidden window may not be readable.
 - **Read text from audio** (*Settings → Floating Window*, or the **audio** button): Adds what's said in the captured
   window's app (or any app, if no window is captured), a sentence per line, leaving out music and sound effects. It
   needs the **System Audio Recording** permission (*Screen & System Audio Recording* in System Settings).
@@ -262,17 +263,67 @@ Choose the engine in *Settings → OCR → Text recognition engine*. Lines with 
   `Model_Edge`), and load the `.zip` file with **OneOCR models → Load…**.
 - **Cloud recognition (second pass)**: Optionally turn on **Google Lens** or **Bing** (*Settings → OCR*). Local OCR
   reads the text first, so popups stay quick; once a dialogue line settles, a picture of the dialogue area is sent to
-  Google Lens or Bing for a more accurate reading. Lines matched with a WebSocket line keep its text.
+  Google Lens or Bing for a more accurate reading. Lines matched with an incoming line keep its text.
 
-### WebSocket + OCR Matching
+### Incoming Text + OCR Matching
 
-With a text hooker (WebSocket) and the OCR Overlay both running, and **Match and fix OCR with incoming text** on:
+With [Text Hooks](#text-hooks) or a WebSocket text hooker and the OCR Overlay both running, and **Match and fix OCR with
+incoming text** on:
 
-- You point at words where OCR found them on screen, while MacPopup replaces misread characters with the WebSocket
+- You point at words where OCR found them on screen, while MacPopup replaces misread characters with the incoming
   line's exact text.
 - Partial lines, such as sentences split over pages, work too, as do games that show several lines at once (**Previous
   lines to match**).
 - In Japanese, **Ignore furigana** leaves out the small readings above kanji, so they don't get in the way.
+
+---
+
+## Text Hooks
+
+MacPopup can hook games directly without running an external text hooker:
+
+- **Windows games in Parallels**: Uses [LunaHook](https://github.com/HIllya51/LunaTranslator) (32-bit and 64-bit
+  programs; ARM64 programs aren't supported) or [Agent scripts](https://github.com/0xDC00/scripts) (via Frida).
+- **Apps and games on your Mac**: Uses [Agent scripts](https://github.com/0xDC00/scripts) on native Apple Silicon apps
+  (apps running under Rosetta, and some protected apps such as system apps, can't be hooked).
+
+Hooked lines appear in the Floating Window and fix misread text in the OCR Overlay when **Match and fix OCR with incoming
+text** is enabled.
+
+### Setup
+
+1. **Import the hooks package**: Download `MacPopupHooks-<version>.zip` from MacPopup's GitHub releases (published
+   separately under `hooks-<version>`), and click **Import…** next to **Hooks package** in *Settings → Text Hooks*.
+   MacPopup checks version compatibility and verifies that the helper is signed by MacPopup's developer.
+2. **Agent scripts**: MacPopup downloads scripts from [`0xDC00/scripts`](https://github.com/0xDC00/scripts) when you
+   import the hooks package, if they aren't there yet. Click **Download** or **Update** to get the latest, or
+   **Browse…** to pick a local folder instead (click **Use Downloaded** to switch back).
+3. **Parallels Windows helper**:
+   - **Parallels Desktop Pro / Business**: When you open **Select Hook…**, MacPopup automatically shares the helper
+     folder with the running VM and starts `MacPopupHooks.exe`.
+   - **Parallels Desktop Standard** *(or with **Manage Windows helper manually** on)*: Click **Save Windows Helper…** in
+     *Settings → Text Hooks*, extract `MacPopupHooks.zip` in Windows (Mac files appear in File Explorer under
+     `Network → Mac`), and open `MacPopupHooks.exe`. Right-click its notification area icon to toggle **Start with
+     Windows** or **Quit**. Re-save it after importing a new hooks package.
+
+### Hooking a Game
+
+1. Pick your target with **Select Captured Window…**: a Mac app, the Parallels VM window, or a Windows window in
+   Coherence mode.
+2. Click **Select Hook…** in the menu bar:
+   - **Windows (LunaHook)**: Pick the game (turn on **Show all** to include background or system processes) and click
+     **Hook with LunaHook** (if the game runs as administrator, approve the Windows UAC prompt). Advance the game until
+     text threads appear, then check the threads containing game text in the order the game shows them (lines are sent
+     in the order you check them). You can also insert hook codes (`H-code`) if text isn't detected automatically;
+     chosen threads and hook codes are saved per game.
+   - **Windows or Mac (Agent scripts)**: Click **Agent Script…** for a Windows game (or directly for a Mac app), pick a
+     script, and click **Hook**. Any script options appear in the panel and are saved per game.
+3. **Permissions**: Hooking a Mac app prompts macOS for **Developer Tools Access** (an administrator password prompt,
+   remembered for 10 hours). Using Agent scripts in Windows requires **Local Network** access (*System Settings → Privacy
+   & Security → Local Network*).
+4. **Unhooking**: Click **Unhook** in the menu bar or inside **Select Hook…** when done; clearing or changing the
+   captured window also unhooks automatically. When **Pause the game while a popup is open** freezes the Parallels VM,
+   Agent sessions resume automatically once Windows unpauses.
 
 ---
 
@@ -355,13 +406,13 @@ setup and use.
 ## Reporting Problems
 
 Turn on **Debug** (*Settings → General*) and use MacPopup until the problem happens again. It logs lines and OCR
-readings, popups, shortcuts, cards, Anki Audio and screenshots, the controller and game pauses, with your settings
-(except your AnkiConnect key) and its version.
+readings, popups, shortcuts, cards, Anki Audio and screenshots, the controller, game pauses and text hooks, with your
+settings (except your AnkiConnect key) and its version.
 
 - **Option-click** the **Debug** setting to show `debug.jsonl` in Finder, and attach it to your report. The log includes
   the text you've been reading, and it's deleted when you turn **Debug** off.
 - With the OCR Overlay, **Debug** also outlines the text MacPopup recognized: **red** while it's still changing,
-  **orange** for local OCR, **gold** for cloud OCR, and **green** for lines fixed with WebSocket text.
+  **orange** for local OCR, **gold** for cloud OCR, and **green** for lines fixed with incoming text.
 
 ---
 
@@ -392,6 +443,10 @@ scripts/build.sh debug      # A debug build
   a "Developer ID Application" certificate (or `MACPOPUP_NOTARY_IDENTITY`) and a notarytool keychain profile (made with
   `xcrun notarytool store-credentials`), named in a `.notary-profile` file (kept out of git) or
   `MACPOPUP_NOTARY_PROFILE`.
+- **Hooks package**: `scripts/build-hooks.sh` builds `build/hooks/MacPopupHooks-<version>.zip` (needs `mingw-w64` via
+  `brew install mingw-w64`, downloads LunaTranslator and Frida into `build/cache`, and requires a code-signing identity
+  matching your app build). `scripts/release-hooks.sh` signs, notarizes and uploads a `hooks-<version>` GitHub
+  release.
 
 ---
 
@@ -428,3 +483,10 @@ MacPopup is licensed under the **GPL-3.0** (`LICENSE`).
   - **Live Caption**: Google's language packs, which `scripts/convert-soda.py` downloads from Chrome's update server for
     **your own use only** (don't share them or the `.zip` file). MacPopup runs them itself (`Sources/SODA`), without
     Chrome.
+- **LunaHook**: The hooks package includes [LunaTranslator](https://github.com/HIllya51/LunaTranslator)'s LunaHook
+  libraries under the **GPL-3.0** (with Textractor's code, MinHook under the **BSD-2-Clause License**, and the Visual
+  C++ runtime libraries).
+- **Frida**: The hooks package includes [Frida](https://github.com/frida/frida) (`frida-core` and `frida-server`) under
+  the **wxWindows Library Licence**.
+- **Agent scripts**: MacPopup downloads hooking scripts from [0xDC00/scripts](https://github.com/0xDC00/scripts) under
+  the **MIT License**.
