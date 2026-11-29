@@ -354,23 +354,23 @@ enum SettingsSchema {
             ]),
             SettingsSection(
                 title: "Text Hooks", symbol: "link",
-                description: "Reads text directly from games, like a text hooker sending to a WebSocket: in Parallels’ Windows virtual machine with LunaTranslator’s LunaHook, and on this Mac with Agent’s scripts. Choose the game and its text in Select Hook… in the menu bar, after selecting the game’s window as the captured window.",
+                description: "Reads text directly from games: in a Parallels Windows VM with LunaHook or Agent scripts, and in Mac apps with Agent scripts. After choosing a captured window, use Select Hook… in the menu bar to attach to a game.",
                 fields: [
                     SettingsField(
                         "hooksPackage", "Hooks package", .hooksPackage,
-                        hint: "Import MacPopupHooks.zip from MacPopup’s GitHub releases. Its helper in Windows starts by itself with Parallels Desktop Pro or Business, or is opened in Windows with Standard."
+                        hint: "Import MacPopupHooks-<version>.zip from MacPopup’s GitHub releases."
                     ),
                     SettingsField(
                         "hooksAgentScripts", "Agent scripts", .hooksAgentScripts,
-                        hint: "Agent’s scripts, for hooking games with Agent: downloaded from their repository (github.com/0xDC00/scripts) with the hooks package, and again with Update. Or browse for a folder of your own, such as the scripts folder of Agent’s data."
+                        hint: "Scripts for hooking games with Agent, downloaded from the official repository. You can also browse for a local folder (such as Agent’s scripts directory)."
                     ),
                     SettingsField(
                         "hooksManualSetup", "Manage Windows helper manually", .checkbox,
-                        hint: "MacPopup then neither shares the helper with Windows nor starts it there, even with Parallels Desktop Pro or Business: save it below and open it in Windows yourself. Used from the next Select Hook… once nothing is hooked."
+                        hint: "Parallels Desktop Pro and Business start the Windows helper automatically; Standard requires opening it manually in Windows. When on, MacPopup doesn’t share or start the helper in Windows, even on Pro or Business: save it below and open it manually. Applies on the next Select Hook… once nothing is hooked."
                     ),
                     SettingsField(
                         "hooksWindowsHelper", "Windows helper", .hooksWindowsHelper,
-                        hint: "Needed with Parallels Desktop Standard, where MacPopup can’t start it, or with the setting above: save it, extract the zip in Windows (the Mac’s files are in Windows’ File Explorer under Network → Mac), and open MacPopupHooks.exe in the extracted folder. Its icon then shows in Windows’ notification area, where Start with Windows keeps it running. Save it again after importing a new hooks package."
+                        hint: "Required for Parallels Desktop Standard or when managing the helper manually. Save the zip, extract it in Windows (Mac files appear in File Explorer under Network → Mac), and open MacPopupHooks.exe. Enable Start with Windows in its tray icon menu to keep it running. Re-save after importing a new hooks package."
                     ),
                 ]
             ),

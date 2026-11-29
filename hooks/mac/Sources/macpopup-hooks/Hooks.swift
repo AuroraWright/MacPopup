@@ -8,8 +8,8 @@
 //            helper connected in manual mode is of another build than the package's (to save and open again); for an
 //            app on this Mac (--mac), {"state": "connected", "mac": true}
 //   "mac": {"pid", "name", "path", "script"}   the app on this Mac to hook (--mac), with the script chosen for it before
-//   "scripts": [{"file", "name"}, …]   Agent's scripts in the scripts folder (not its libraries, lib*), by file name,
-//              with their names as Agent shows them
+//   "scripts": [{"file", "name"}, …]   Agent's scripts in the scripts folder (not its libraries, lib*, or tools, _*),
+//              by file name, with their names as Agent shows them
 //   "programs": [{"pid", "name", "path", "arch", "titles", "remembered", "mode", "script"}, …]   Windows' processes,
 //               when listed: arch is x86, x64 or arm64 ("" when unknown), titles those of their visible windows,
 //               remembered whether the game was hooked before (games.json), with that mode and script
@@ -166,7 +166,7 @@ final class Hooks {
             if let place {
                 agent.start(in: place)
             } else {
-                agent.fail("frida-server didn’t start in Windows")
+                agent.fail("Couldn’t start frida-server in Windows")
             }
         }
         vm.send(["cmd": "frida"])
@@ -195,11 +195,12 @@ final class Hooks {
         return path.isEmpty ? "name:\((program["name"] as? String ?? "").lowercased())" : path
     }
 
-    /// Agent's scripts in the folder, as Agent lists them: every .js but its libraries (lib*), named by the file's
-    /// name with -, _ and . as spaces.
+    /// Agent's scripts in the folder, as Agent lists them: every .js but its libraries (lib*) and its own tools (_*,
+    /// such as _ExecutionWatch.js, which asks for a D-CODE in Agent's prompts), named by the file's name with -, _ and .
+    /// as spaces.
     static func listScripts(in folder: String) -> [[String: String]] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-        return files.filter { $0.hasSuffix(".js") && !$0.hasPrefix("lib") }
+        return files.filter { $0.hasSuffix(".js") && !$0.hasPrefix("lib") && !$0.hasPrefix("_") }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             .map { file in
                 let name = String(file.dropLast(3)).map { "-_.".contains($0) ? " " : $0 }
@@ -299,7 +300,7 @@ final class Hooks {
             setup["message"] = message
         case .quit:
             setup["state"] = "waiting"
-            setup["message"] = "MacPopupHooks was quit in Windows"
+            setup["message"] = "MacPopupHooks was closed in Windows"
         case .connected:
             setup["state"] = "connected"
         case .failed(let message):

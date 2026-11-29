@@ -577,7 +577,7 @@ static void updateTray(bool add)
     tray.uCallbackMessage = WM_TRAY;
     tray.hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(connectedToMac ? 1 : 2), IMAGE_ICON,
                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
-    wcscpy_s(tray.szTip, connectedToMac ? L"MacPopup hooks: connected to MacPopup" : L"MacPopup hooks: waiting for MacPopup on the Mac");
+    wcscpy_s(tray.szTip, connectedToMac ? L"MacPopup Hooks: connected to MacPopup" : L"MacPopup Hooks: waiting for MacPopup on Mac");
     Shell_NotifyIconW(add ? NIM_ADD : NIM_MODIFY, &tray);
 }
 
@@ -632,7 +632,7 @@ static LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, 
         if (LOWORD(lParam) == WM_RBUTTONUP || LOWORD(lParam) == WM_CONTEXTMENU || LOWORD(lParam) == WM_LBUTTONUP)
         {
             HMENU menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, connectedToMac ? L"Connected to MacPopup" : L"Waiting for MacPopup on the Mac");
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, connectedToMac ? L"Connected to MacPopup" : L"Waiting for MacPopup on Mac");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(menu, MF_STRING | (startsWithWindows() ? MF_CHECKED : 0), MENU_STARTUP, L"Start with Windows");
             AppendMenuW(menu, MF_STRING, MENU_QUIT, L"Quit");
@@ -809,10 +809,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
     if (startedByHand && !readConfig(addresses, port))
     {
-        MessageBoxW(nullptr, L"MacPopupHooks.json is missing beside MacPopupHooks.exe.\n\n"
-                             L"Use the MacPopupHooks folder from the zip that MacPopup saves (Settings \u2192 Text Hooks \u2192 "
-                             L"Save Windows Helper\u2026), extracted: the file tells this helper where MacPopup is.",
-                    L"MacPopup hooks", MB_ICONWARNING);
+        MessageBoxW(nullptr, L"MacPopupHooks.json wasn\u2019t found beside MacPopupHooks.exe.\n\n"
+                             L"Extract the entire zip saved by MacPopup (Settings \u2192 Text Hooks \u2192 "
+                             L"Save Windows Helper\u2026) and open MacPopupHooks.exe from that folder. That file tells the helper where MacPopup is.",
+                    L"MacPopup Hooks", MB_ICONWARNING);
         return 2;
     }
     // One helper per user session. A second one opened by hand leaves it to the first (which connects by itself); one
@@ -824,8 +824,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     {
         if (startedByHand)
         {
-            MessageBoxW(nullptr, L"MacPopup hooks is running already: its icon is in the taskbar's notification area (right-click it to quit).",
-                        L"MacPopup hooks", MB_ICONINFORMATION);
+            MessageBoxW(nullptr, L"MacPopup Hooks is already running. Look for its icon in the taskbar\u2019s notification area (right-click it to quit).",
+                        L"MacPopup Hooks", MB_ICONINFORMATION);
             return 0;
         }
         HWND other = FindWindowW(L"MacPopupHooks", nullptr);
@@ -854,14 +854,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     windowClass.hInstance = instance;
     windowClass.lpszClassName = L"MacPopupHooks";
     RegisterClassW(&windowClass);
-    window = CreateWindowW(L"MacPopupHooks", L"MacPopup hooks", 0, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+    window = CreateWindowW(L"MacPopupHooks", L"MacPopup Hooks", 0, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     updateTray(true);
     if (startedByHand)
     {
         // Something to see after opening it.
         tray.uFlags = NIF_INFO;
-        wcscpy_s(tray.szInfoTitle, L"MacPopup hooks is running");
+        wcscpy_s(tray.szInfoTitle, L"MacPopup Hooks is running");
         wcscpy_s(tray.szInfo, L"Games in Windows can now send their text to MacPopup. Right-click this icon to quit.");
         tray.dwInfoFlags = NIIF_INFO;
         Shell_NotifyIconW(NIM_MODIFY, &tray);

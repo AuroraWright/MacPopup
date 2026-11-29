@@ -160,10 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
         // Hidden when it would do nothing: with one display, or while the OCR overlay keeps the overlay on the
         // display of the window it reads.
         moveItem.isHidden = NSScreen.screens.count < 2 || overlay.preferredScreen != nil
-        // Hooking starts from the captured window (see HookTarget); while a game is hooked, Unhook ends it.
+        // Hooking starts from the captured window (see HookTarget): hidden without one, unless the helper runs; while a
+        // game is hooked, Unhook ends it.
         let hooks = TextHooks.shared
-        hookItem.isHidden = hooks.manifest == nil
-        hookItem.action = OCRController.savedWindow() != nil || hooks.isRunning ? #selector(selectHook) : nil
+        hookItem.isHidden = hooks.manifest == nil || (OCRController.savedWindow() == nil && !hooks.isRunning)
         unhookItem.isHidden = hooks.hookedGame == nil
         unhookItem.title = hooks.hookedGame.map { "Unhook \($0.name)" } ?? "Unhook"
     }
@@ -431,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, BridgeHost, NSMenuDele
             case "connected" where game.resuming == true: return "Hooks: \(game.name) (\(mode)) waiting for Windows"
             case "connected": return "Hooks: \(game.name) (\(mode)) hooked"
             case "failed": return "Hooks: couldn’t hook \(game.name)"
-            case "elevating": return "Hooks: \(game.name) (\(mode)) waiting for Windows’ administrator prompt"
+            case "elevating": return "Hooks: \(game.name) (\(mode)) waiting for the administrator prompt in Windows"
             default: return "Hooks: hooking \(game.name) (\(mode))"
             }
         }

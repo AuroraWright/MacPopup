@@ -2,9 +2,9 @@
 // hook-codes-driver.py as MacPopupHooks.exe in Windows (manual setup): a hook code inserted is kept for the game, its
 // threads are listed; removing it has Windows' helper remove its hooks from the game (removeHookCode), drops its
 // threads from the list and the selection (one not seen in this run too: kept from an earlier one), and forgets it
-// (games.json, which the driver checks).
+// (games.json, which the driver checks). With Settings → General → Debug on, the helper's log goes to the Debug log.
 // setup: zsh "$REPO/Tests/App/hooks/real-package.sh"
-// settings: {"hooksManualSetup": true}
+// settings: {"hooksManualSetup": true, "ocrShowBoxes": true}
 // env: MACPOPUP_HOOKS_DIRECTORY=$RUN
 // driver: python3 -I "$REPO/Tests/App/hooks/hook-codes-driver.py"
 // mock: MOCK_RUN_FILES=1
@@ -44,5 +44,7 @@ test('overlay', async () => {
 	equal([status.threads, status.game], [[], 'connected'], 'its threads are gone, the game stays hooked');
 	await driverSaid('DRIVER games.json checked');
 	expect(true, 'and it\'s forgotten for the game (the driver checked games.json)');
+	const logged = (await debugRecords()).filter((record) => record.type === 'log').map((record) => record.message);
+	expect(logged.includes('[hooks] LunaHook connected to pid 7240'), 'the helper\'s log is in the Debug log');
 	await native('debugHooks', { action: 'stop' });
 });

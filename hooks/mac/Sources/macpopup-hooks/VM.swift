@@ -102,11 +102,11 @@ final class VM {
             let info = (try? JSONSerialization.jsonObject(with: VM.prlctl(["list", "-i", name, "--json"]))) as? [[String: Any]]
             let addresses = (info?.first?["Network"] as? [String: Any])?["ipAddresses"] as? [[String: Any]] ?? []
             guard let address = addresses.first(where: { $0["type"] as? String == "ipv4" })?["ip"] as? String else {
-                report(.failed("\(name) has no network address yet (are Parallels Tools running in it?)"))
+                report(.failed("No network address yet for \(name) (make sure Parallels Tools is running)"))
                 return
             }
             guard let mac = VM.localAddress(near: address) else {
-                report(.failed("This Mac has no address on \(name)’s network"))
+                report(.failed("This Mac has no IP address on \(name)’s network"))
                 return
             }
             vm = name
@@ -231,7 +231,7 @@ final class VM {
             return "couldn’t copy the Windows folder: \(error.localizedDescription)"
         }
         guard writeConfig(in: copy, addresses: VM.localAddresses().map { VM.text($0.address) }) else {
-            return "couldn’t write MacPopupHooks.json"
+            return "couldn’t create MacPopupHooks.json"
         }
         // Made beside the copy, then moved into place whole.
         let made = staging.appendingPathComponent("MacPopupHooks.zip")
@@ -241,7 +241,7 @@ final class VM {
         process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", "--keepParent", copy, made.path]
         do { try process.run() } catch { return "couldn’t run ditto: \(error.localizedDescription)" }
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return "couldn’t make the zip" }
+        guard process.terminationStatus == 0 else { return "couldn’t create the zip" }
         try? manager.removeItem(atPath: zip)
         do {
             try manager.moveItem(at: made, to: URL(fileURLWithPath: zip))
@@ -287,14 +287,14 @@ final class VM {
         if info.contains("Host Shared Folders: (-)") {
             _ = VM.prlctl(["set", vm, "--shf-host", "on"])
         }
-        let description = "MacPopup’s text hooks (read-only)"
+        let description = "MacPopup text hooks (read-only)"
         if line != nil {
             _ = VM.prlctl(["set", vm, "--shf-host-set", "MacPopupHooks", "--path", folder, "--mode", "ro", "--shf-description", description])
         } else {
             _ = VM.prlctl(["set", vm, "--shf-host-add", "MacPopupHooks", "--path", folder, "--mode", "ro", "--shf-description", description])
         }
         guard String(decoding: VM.prlctl(["list", "-i", vm]), as: UTF8.self).contains(wanted) else {
-            return "Couldn’t share the hooks package’s Windows folder with \(vm)"
+            return "Couldn’t share the Windows hooks folder with \(vm)"
         }
         return nil
     }
@@ -318,7 +318,9 @@ final class VM {
         return nil
     }
 
-    private func launch() {
+    /// Starts the helper in Windows; a prlctl exec that fails at once (Parallels refuses one now and then, "PrlJob_
+    /// GetResult: Invalid argument") is tried again 2 s later, twice, while no helper has connected.
+    private func launch(retries: Int = 2) {
         guard let vm, let macAddress else { return }
         log("starting MacPopupHooks in \(vm)")
         let local = #"%LOCALAPPDATA%\MacPopupHooks"#
@@ -338,6 +340,11 @@ final class VM {
                 .replacingOccurrences(of: token, with: "…").trimmingCharacters(in: .whitespacesAndNewlines)
             log("prlctl exec ended (\(process.terminationReason == .uncaughtSignal ? "signal" : "status") \(process.terminationStatus))"
                 + (message.isEmpty ? "" : ": \(message)"))
+            guard process.terminationReason == .exit, process.terminationStatus != 0, retries > 0 else { return }
+            self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.connection == nil else { return }
+                self.launch(retries: retries - 1)
+            }
         }
         do {
             try process.run()

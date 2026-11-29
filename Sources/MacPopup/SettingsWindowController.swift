@@ -290,7 +290,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func importHooks() {
         let panel = NSOpenPanel()
-        panel.message = "Choose the hooks package (MacPopupHooks-<version>.zip, from MacPopup’s GitHub releases)."
+        panel.message = "Choose a MacPopupHooks release archive (MacPopupHooks-<version>.zip from GitHub releases)."
         panel.allowedContentTypes = [.zip]
         panel.canChooseDirectories = false
         guard runModal(panel) == .OK, let url = panel.url else { return }
@@ -308,7 +308,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func saveWindowsHelper() {
         let panel = NSSavePanel()
-        panel.message = "Save the Windows helper, to extract and open in Windows."
+        panel.message = "Save the Windows helper archive to extract and run in Windows."
         panel.nameFieldStringValue = "MacPopupHooks.zip"
         panel.allowedContentTypes = [.zip]
         guard runModal(panel) == .OK, let url = panel.url else { return }
@@ -327,7 +327,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func removeHooks() {
         let alert = NSAlert()
         alert.messageText = "Remove the hooks package?"
-        alert.informativeText = "Games can’t be hooked until it’s imported again. The threads chosen for them are kept."
+        alert.informativeText = "Games can’t be hooked until you import a package again. Saved thread selections are kept."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].hasDestructiveAction = true

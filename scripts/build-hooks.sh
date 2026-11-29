@@ -39,7 +39,7 @@ fetch() {
         mv "$2.part" "$2"
     fi
     if [[ "$(shasum -a 256 "$2" | cut -d' ' -f1)" != "$3" ]]; then
-        echo "error: $2 isn't what was expected from $1 (its SHA-256 differs)" >&2
+        echo "error: SHA-256 mismatch for $2 (expected from $1)" >&2
         exit 1
     fi
 }
@@ -83,12 +83,11 @@ for license in "$STAGING"/LunaTranslator_x64/LICENSES/LICENSE.*; do
     cp "$license" "$PACKAGE/Windows/Licenses/${${license:t}#LICENSE.}.txt"
 done
 cat > "$PACKAGE/Windows/Licenses/README.txt" <<README
-MacPopupHooks.exe is MacPopup's (GPL-3, see MacPopup.txt): https://github.com/AuroraWright/MacPopup
-LunaHook32.dll, LunaHook64.dll, LunaHost64.dll, BakinClrHelper.dll and LunaTmpFontLoader.dll are LunaTranslator
-$LUNA_VERSION's, unmodified (GPL-3, see LunaTranslator.txt, with code from Textractor and MinHook):
+MacPopupHooks.exe is part of MacPopup (GPL-3, see MacPopup.txt): https://github.com/AuroraWright/MacPopup
+LunaHook32.dll, LunaHook64.dll, LunaHost64.dll, BakinClrHelper.dll, and LunaTmpFontLoader.dll are unmodified binaries from LunaTranslator $LUNA_VERSION (GPL-3, see LunaTranslator.txt; includes code from Textractor and MinHook):
 https://github.com/HIllya51/LunaTranslator/releases/tag/$LUNA_VERSION
-msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are Microsoft's Visual C++ runtime, as LunaTranslator ships it.
-frida-server.exe is Frida $FRIDA_VERSION's, unmodified (wxWindows Library Licence, see Frida.txt):
+msvcp140.dll, vcruntime140.dll, and vcruntime140_1.dll are Microsoft Visual C++ runtime libraries redistributed with LunaTranslator.
+frida-server.exe is an unmodified binary from Frida $FRIDA_VERSION (wxWindows Library Licence, see Frida.txt):
 https://github.com/frida/frida/releases/tag/$FRIDA_VERSION
 README
 xz -dc "$FRIDA_SERVER" > "$PACKAGE/Windows/frida-server.exe"
@@ -97,7 +96,7 @@ cp LICENSE "$PACKAGE/Windows/Licenses/MacPopup.txt"
 cp LICENSE "$PACKAGE/LICENSE"
 cp "$FRIDA_LICENSE" "$PACKAGE/Licenses/Frida.txt"
 cat > "$PACKAGE/Licenses/README.txt" <<README
-macpopup-hooks is MacPopup's (GPL-3, see ../LICENSE): https://github.com/AuroraWright/MacPopup
+macpopup-hooks is part of MacPopup (GPL-3, see ../LICENSE): https://github.com/AuroraWright/MacPopup
 It includes frida-core $FRIDA_VERSION (wxWindows Library Licence, see Frida.txt): https://github.com/frida/frida
 README
 cat > "$PACKAGE/manifest.json" <<MANIFEST
@@ -119,7 +118,7 @@ elif [[ -z "$IDENTITY" && -f .signing-identity ]]; then
     IDENTITY="$(head -n 1 .signing-identity)"
 fi
 if [[ -z "$IDENTITY" ]] || ! security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""; then
-    echo "error: no code signing identity (MacPopup only runs a helper signed by its own team)" >&2
+    echo "error: no code-signing identity found (MacPopup requires the helper to be signed by its own team)" >&2
     exit 1
 fi
 "${SIGN[@]}" --sign "$IDENTITY" --identifier com.aury.macpopup.hooks "$PACKAGE/macpopup-hooks" >/dev/null

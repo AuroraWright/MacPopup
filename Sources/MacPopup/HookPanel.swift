@@ -110,7 +110,7 @@ private struct HookView: View {
                 }
                 if state.setup.outdated == true {
                     HStack {
-                        Label("MacPopupHooks in Windows is from another hooks package: save the Windows helper again, and replace the extracted folder with the new one.",
+                        Label("MacPopupHooks in Windows doesn’t match this hooks package. Save the Windows helper again and replace the extracted folder.",
                               systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         Spacer()
@@ -149,7 +149,7 @@ private struct HookView: View {
     private var unsupported: String? {
         guard hooks.manifest != nil else { return "Import the hooks package in Settings → Text Hooks first." }
         switch target?.kind {
-        case nil: return "Select the captured window first: the game’s, a Mac app’s, Parallels’ window, or a Windows program’s in Coherence."
+        case nil: return "Select a captured window first (a game, Mac app, Parallels VM, or Coherence window)."
         default: return nil
         }
     }
@@ -167,15 +167,15 @@ private struct HookView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(setup.quit == true ? "MacPopupHooks was quit in Windows: open it there again." : "Waiting for MacPopupHooks in Windows.")
+                    Text(setup.quit == true ? "MacPopupHooks was closed in Windows. Reopen it to continue." : "Waiting for MacPopupHooks in Windows.")
                 }
-                Text("Open MacPopupHooks.exe in Windows, from the folder extracted from the zip that Save Windows Helper… in Settings → Text Hooks saves.")
+                Text("Extract the zip saved via Settings → Text Hooks → Save Windows Helper… and open MacPopupHooks.exe in Windows.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Open Settings") { openSettings("Text Hooks") }
             }
         case "waiting" where setup.quit == true:
             HStack {
-                Label("MacPopupHooks was quit in Windows", systemImage: "pause.circle").foregroundStyle(.secondary)
+                Label("MacPopupHooks was closed in Windows", systemImage: "pause.circle").foregroundStyle(.secondary)
                 Spacer()
                 Button("Start Again") { hooks.restart() }
             }
@@ -220,10 +220,10 @@ private struct HookView: View {
                 HStack(spacing: 6) {
                     Text(program.name)
                     if program.remembered {
-                        Text(program.mode == "agent" ? "Hooked before (Agent)" : "Hooked before (LunaHook)").font(.caption).foregroundStyle(.secondary)
+                        Text(program.mode == "agent" ? "Previously hooked (Agent)" : "Previously hooked (LunaHook)").font(.caption).foregroundStyle(.secondary)
                     }
                     if program.arch == "arm64" {
-                        Text("ARM64: can’t be hooked").font(.caption).foregroundStyle(.orange)
+                        Text("ARM64 (unsupported)").font(.caption).foregroundStyle(.orange)
                     }
                 }
                 if let title = program.titles.first {
@@ -284,12 +284,12 @@ private struct HookView: View {
         let all = state.scripts ?? []
         let scripts = shown(all, chosen: chosen)
         Text("Agent: \(name)").font(.headline)
-        TextField("Search the scripts (\(all.count))", text: $scriptSearch).textFieldStyle(.roundedBorder)
+        TextField("Search scripts (\(all.count))", text: $scriptSearch).textFieldStyle(.roundedBorder)
         List(scripts, selection: $script) { item in
             HStack(spacing: 6) {
                 Text(item.name)
                 if item.file == chosen {
-                    Text("Chosen before").font(.caption).foregroundStyle(.secondary)
+                    Text("Previously selected").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .tag(item.file)
@@ -301,7 +301,7 @@ private struct HookView: View {
                 Button("Back", action: back)
             }
             if all.isEmpty {
-                Text("No Agent scripts: download them in Settings → Text Hooks → Agent scripts.").foregroundStyle(.secondary)
+                Text("No Agent scripts found. Download them in Settings → Text Hooks → Agent scripts.").foregroundStyle(.secondary)
             }
             Spacer()
             Button("Settings…") { openSettings("Text Hooks") }
@@ -348,7 +348,7 @@ private struct HookView: View {
         } else if game.state == "connected" {
             threads(state)
             HStack {
-                TextField("Hook code (H-code), for games LunaHook doesn’t find text in", text: $hookCode)
+                TextField("Hook code (H-code) if text isn’t detected automatically", text: $hookCode)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(insertHookCode)
                 Button("Insert", action: insertHookCode).disabled(hookCode.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -360,7 +360,7 @@ private struct HookView: View {
                     Spacer()
                     Button("Remove") { hooks.send(["cmd": "removeHookCode", "code": code]) }
                         .controlSize(.small)
-                        .help("Removes the hook from the game, with its threads, and doesn’t insert it again")
+                        .help("Removes the hook from the game and from the saved hook list")
                 }
             }
         } else {
@@ -371,22 +371,22 @@ private struct HookView: View {
     private func status(_ game: TextHooks.State.Game, _ state: TextHooks.State) -> Text {
         switch game.state {
         case "attaching" where game.approval == true:
-            Text("Confirm Developer Tools Access in macOS: it asks for an administrator’s name and password, once every 10 hours.")
+            Text("Approve Developer Tools Access in macOS when prompted (requires an administrator password every 10 hours).")
         case "attaching" where game.network == true:
-            Text("Allow MacPopup to find devices on local networks when macOS asks: it reaches Windows that way. If it’s off, turn it on in System Settings → Privacy & Security → Local Network.")
+            Text("Allow MacPopup to access local networks when prompted so it can reach Windows (System Settings → Privacy & Security → Local Network).")
         case "attaching": Text("Attaching to the game…")
-        case "connected" where game.resuming == true: Text("Windows is away (paused?): the script continues once it’s back.")
+        case "connected" where game.resuming == true: Text("Waiting for Windows (VM paused or asleep). Hooking will resume automatically.")
         case "failed" where game.mode == "agent": Text(game.message ?? "Couldn’t hook the app.")
         case _ where game.mode == "agent":
-            Text(game.text == true ? "Hooked: the script’s lines go to MacPopup." : "Hooked: play until the game shows text.")
+            Text(game.text == true ? "Hooked: receiving text from the script." : "Hooked: advance the game until text appears.")
         case "injecting": Text("Loading LunaHook into the game…")
-        case "elevating": Text("The game runs as administrator: confirm the prompt in Windows.")
+        case "elevating": Text("This game runs as administrator; approve the prompt in Windows.")
         case "failed": Text(game.message ?? "Couldn’t hook the game.")
         default:
             if state.threads.isEmpty {
-                Text("Hooked\(game.engine.map { " (\($0))" } ?? ""): advance the game to show its text threads.")
+                Text("Hooked\(game.engine.map { " (\($0))" } ?? ""): advance the game to detect text threads.")
             } else {
-                Text("Hooked\(game.engine.map { " (\($0))" } ?? ""): tick the threads with the game’s text, in the order to show them.")
+                Text("Hooked\(game.engine.map { " (\($0))" } ?? ""): select the threads containing game text, in display order.")
             }
         }
     }

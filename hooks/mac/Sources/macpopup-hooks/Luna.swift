@@ -85,7 +85,7 @@ final class Luna {
         log("pid \(pid) unhooked: MacPopupHooks was quit in Windows")
         flush()
         state = .ended
-        problem = "MacPopupHooks was quit in Windows"
+        problem = "MacPopupHooks was closed in Windows"
         changed()
     }
 
@@ -175,12 +175,12 @@ final class Luna {
             guard isGame(event) else { return }
             state = .failed
             problem = event["reason"] as? String == "arm64"
-                ? "This is an ARM64 program: LunaHook only hooks x86 and x64 ones"
+                ? "ARM64 apps aren’t supported (LunaHook only hooks x86 and x64)"
                 : "Couldn’t load LunaHook into the game"
             changed()
         case "lunaFailed":
             state = .failed
-            problem = "LunaHost64.dll didn’t load in Windows (error \(event["error"] ?? ""))"
+            problem = "Couldn’t load LunaHost64.dll in Windows (error \(event["error"] ?? ""))"
             changed()
         case "connect":
             guard isGame(event) else { return }

@@ -287,10 +287,10 @@ final class TextHooks: ObservableObject {
         }
         let packageProtocol = object["protocol"] as? Int ?? 0
         if packageProtocol < Self.protocolVersion {
-            throw Failure("This hooks package is too old for this version of MacPopup: import a newer one.")
+            throw Failure("This hooks package is too old for this version of MacPopup. Import a newer package.")
         }
         if packageProtocol > Self.protocolVersion {
-            throw Failure("This hooks package is too new for this version of MacPopup: update MacPopup, or import an older package.")
+            throw Failure("This hooks package requires a newer version of MacPopup. Update MacPopup or import an older package.")
         }
         if let problem = Self.verify(staging.appendingPathComponent("macpopup-hooks")) {
             throw Failure(problem)
@@ -336,7 +336,7 @@ final class TextHooks: ObservableObject {
             // A helper running already lists them again.
             send(["cmd": "scripts"])
         } catch {
-            scriptsMessage = "Couldn’t download Agent’s scripts: \(error.localizedDescription)"
+            scriptsMessage = "Couldn’t download Agent scripts: \(error.localizedDescription)"
         }
     }
 
@@ -348,7 +348,7 @@ final class TextHooks: ObservableObject {
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let commit = object["sha"] as? String, commit.count == 40 else {
-            throw Failure("GitHub didn’t give the scripts’ latest version (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+            throw Failure("GitHub returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0) while checking the latest version.")
         }
         let date = ((object["commit"] as? [String: Any])?["committer"] as? [String: Any])?["date"] as? String
         return Scripts(commit: commit, date: date.flatMap { ISO8601DateFormatter().date(from: $0) })
@@ -360,7 +360,7 @@ final class TextHooks: ObservableObject {
         let (download, response) = try await URLSession.shared.download(from: URL(string: "https://codeload.github.com/\(scriptsRepository)/zip/\(scripts.commit)")!)
         defer { try? manager.removeItem(at: download) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw Failure("GitHub didn’t give the scripts (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+            throw Failure("GitHub returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0) while downloading scripts.")
         }
         try manager.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
         let staging = dataDirectory.appendingPathComponent("AgentScripts-\(UUID().uuidString)", isDirectory: true)
@@ -370,7 +370,7 @@ final class TextHooks: ObservableObject {
         let folders = try manager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
         guard folders.count == 1, let folder = folders.first,
               manager.fileExists(atPath: folder.appendingPathComponent("libLoader.js").path) else {
-            throw Failure("The download doesn’t hold Agent’s scripts.")
+            throw Failure("The downloaded archive doesn’t contain Agent scripts.")
         }
         if manager.fileExists(atPath: scriptsDirectory.path) {
             _ = try manager.replaceItemAt(scriptsDirectory, withItemAt: folder)
@@ -421,12 +421,12 @@ final class TextHooks: ObservableObject {
         var code: SecStaticCode?
         guard FileManager.default.isExecutableFile(atPath: url.path),
               SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
-            return "The hooks package has no helper."
+            return "The hooks package is missing the helper."
         }
         var requirement: SecRequirement?
         if let team = ownTeam {
             guard SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"" as CFString, [], &requirement) == errSecSuccess
-            else { return "Couldn’t check the hooks package’s signature." }
+            else { return "Couldn’t verify the hooks package’s signature." }
         }
         guard SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement) == errSecSuccess else {
             return "The hooks package isn’t signed by MacPopup’s developer."
@@ -494,10 +494,23 @@ final class TextHooks: ObservableObject {
         let output = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        // Its log (which never has the tokens), the last run's.
-        let logURL = Self.dataDirectory.appendingPathComponent("helper.log")
-        FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        process.standardError = (try? FileHandle(forWritingTo: logURL)) ?? FileHandle.nullDevice
+        // Its log (which never has the tokens), line by line, goes to the Debug log while Settings → General → Debug is
+        // on, and is dropped otherwise.
+        let errors = Pipe()
+        process.standardError = errors
+        let lines = HelperLog()
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            let received = lines.add(data)
+            guard !received.isEmpty else { return }
+            Task { @MainActor in
+                for line in received { DebugLog.note(line) }
+            }
+        }
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else {
@@ -661,5 +674,22 @@ final class TextHooks: ObservableObject {
 
     func unhook() {
         send(["cmd": "unhook"])
+    }
+}
+
+/// The helper's log as it comes: whole lines, without Agent scripts' terminal colors.
+private final class HelperLog: @unchecked Sendable {
+    private var pending = Data()
+
+    /// Called on one thread at a time (a pipe's readability handler).
+    func add(_ data: Data) -> [String] {
+        pending.append(data)
+        var lines: [String] = []
+        while let end = pending.firstIndex(of: 10) {
+            let line = String(decoding: pending[pending.startIndex..<end], as: UTF8.self)
+            pending.removeSubrange(pending.startIndex...end)
+            lines.append(line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression))
+        }
+        return lines
     }
 }

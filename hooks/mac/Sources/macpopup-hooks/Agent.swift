@@ -90,7 +90,7 @@ final class Agent {
         self.place = place
         if case .mac = place {
             if Self.isTranslated(pid) {
-                fail("\(name) runs under Rosetta (as an Intel app, or with Open using Rosetta): it can’t be hooked. Open it without Rosetta if it runs natively.")
+                fail("\(name) is running under Rosetta (Intel) and can’t be hooked. Reopen it without Rosetta if it has a native version.")
                 return
             }
             // macOS asks for an administrator's approval first, unless given in the last 10 hours.
@@ -99,13 +99,13 @@ final class Agent {
         queue.async { [self] in
             if case let .vm(address, port, _) = place, !waitForLocalNetwork(address, port) {
                 DispatchQueue.main.async {
-                    self.fail("macOS doesn’t let MacPopup reach Windows: turn MacPopup on in System Settings → Privacy & Security → Local Network, then hook again.")
+                    self.fail("Local Network access is disabled for MacPopup. Enable it in System Settings → Privacy & Security → Local Network, then try again.")
                 }
                 return
             }
             guard let device = Self.device(for: place) else {
                 DispatchQueue.main.async {
-                    self.fail(self.isRemote ? "Couldn’t reach frida-server in Windows" : "Frida couldn’t start on this Mac")
+                    self.fail(self.isRemote ? "Couldn’t connect to frida-server in Windows" : "Couldn’t start Frida on this Mac")
                 }
                 return
             }
@@ -172,11 +172,11 @@ final class Agent {
         } else if let source = try? String(contentsOfFile: loader, encoding: .utf8) {
             created = frida_session_create_script_sync(session, source + " //@ sourceURL=file:///\(loader)", options, nil, &error)
         } else {
-            return "The scripts folder has no libLoader.js (Agent’s loader)"
+            return "The scripts folder is missing libLoader.js (Agent loader)"
         }
         if let error {
             defer { g_error_free(error) }
-            return "Agent’s loader didn’t start: \(String(cString: error.pointee.message))"
+            return "Couldn’t start Agent loader: \(String(cString: error.pointee.message))"
         }
         fridaScript = created
         g_signal_connect_data(UnsafeMutableRawPointer(created), "message", unsafeBitCast(Self.message, to: GCallback.self),
@@ -184,7 +184,7 @@ final class Agent {
         frida_script_load_sync(created, nil, &error)
         if let error {
             defer { g_error_free(error) }
-            return "The script didn’t load: \(String(cString: error.pointee.message))"
+            return "Couldn’t load the script: \(String(cString: error.pointee.message))"
         }
         return nil
     }
@@ -222,19 +222,19 @@ final class Agent {
             switch code {
             case Int32(FRIDA_ERROR_PROCESS_NOT_FOUND.rawValue): return "\(name) is no longer running"
             case Int32(FRIDA_ERROR_PERMISSION_DENIED.rawValue):
-                return "\(name) runs as administrator, and frida-server doesn’t: it can’t be hooked with Agent."
+                return "\(name) is running as administrator and can’t be hooked with Agent (frida-server runs without administrator privileges)."
             default: return "Couldn’t hook \(name): \(message)"
             }
         }
         if !Self.isRunning(pid) { return "\(name) is no longer running" }
         if Self.isTranslated(pid) {
-            return "\(name) runs under Rosetta (as an Intel app, or with Open using Rosetta): it can’t be hooked. Open it without Rosetta if it runs natively."
+            return "\(name) is running under Rosetta (Intel) and can’t be hooked. Reopen it without Rosetta if it has a native version."
         }
         switch code {
         case Int32(FRIDA_ERROR_PERMISSION_DENIED.rawValue), Int32(FRIDA_ERROR_NOT_SUPPORTED.rawValue):
-            return "macOS prevented MacPopup from hooking \(name): the app is protected (signed with the hardened runtime, or part of macOS)."
+            return "macOS blocked MacPopup from hooking \(name) because the app is protected (hardened runtime or system app)."
         case Int32(FRIDA_ERROR_TIMED_OUT.rawValue):
-            return "Hooking \(name) timed out: Developer Tools Access wasn’t confirmed in macOS."
+            return "Timed out waiting to hook \(name): Developer Tools Access wasn’t approved in macOS."
         default:
             return "Couldn’t hook \(name): \(message)"
         }
@@ -304,7 +304,7 @@ final class Agent {
                 log("couldn't resume the session with \(name): \(message)")
                 DispatchQueue.main.async {
                     self.resuming = false
-                    self.fail("Lost \(self.name): Windows was away for over an hour")
+                    self.fail("Disconnected from \(self.name): Windows was unavailable for over an hour")
                 }
                 return
             }
@@ -337,7 +337,7 @@ final class Agent {
             agent.waitingForApproval = false
             agent.waitingForNetwork = false
             if reason != FRIDA_SESSION_DETACH_REASON_APPLICATION_REQUESTED, reason != FRIDA_SESSION_DETACH_REASON_PROCESS_TERMINATED {
-                agent.problem = "Frida lost \(agent.name) (reason \(reason.rawValue))"
+                agent.problem = "Lost connection to \(agent.name) (reason \(reason.rawValue))"
             }
             agent.changed()
         }

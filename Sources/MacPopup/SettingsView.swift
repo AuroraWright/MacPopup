@@ -831,7 +831,7 @@ private struct HooksPackageControl: View {
                 }
             } else if let manifest = hooks.manifest {
                 Label("Version \(manifest.version)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    .help(manifest.lunaTranslator.isEmpty ? "" : "With LunaTranslator \(manifest.lunaTranslator)’s LunaHook")
+                    .help(manifest.lunaTranslator.isEmpty ? "" : "Includes LunaHook from LunaTranslator \(manifest.lunaTranslator)")
             } else {
                 Label("Not imported", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
             }
@@ -861,10 +861,10 @@ private struct HooksScriptsControl: View {
                         Text("Downloading…")
                     }
                 } else if let scripts = hooks.scripts {
-                    Label(scripts.date.map { "Downloaded on \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
+                    Label(scripts.date.map { "Downloaded \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Downloaded",
                           systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
-                        .help("Commit \(scripts.commit.prefix(7)) of github.com/\(TextHooks.scriptsRepository)")
+                        .help("Commit \(scripts.commit.prefix(7)) from github.com/\(TextHooks.scriptsRepository)")
                 } else {
                     Label("Not downloaded", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
                 }

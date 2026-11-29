@@ -17,7 +17,7 @@ fi
 VERSION="$(head -n 1 hooks/VERSION)"
 TAG="hooks-$VERSION"
 if gh release view "$TAG" >/dev/null 2>&1; then
-    echo "error: release $TAG exists already (raise hooks/VERSION)" >&2
+    echo "error: release $TAG already exists (bump hooks/VERSION)" >&2
     exit 1
 fi
 
@@ -29,7 +29,7 @@ mkdir -p "$OUT"
 SUBMIT="$OUT/macpopup-hooks.zip"
 rm -f "$SUBMIT"
 ditto -c -k build/hooks/MacPopupHooks/macpopup-hooks "$SUBMIT"
-echo "Sending the helper to Apple's notary service (it usually takes a few minutes)"
+echo "Submitting the helper to Apple's notary service (this usually takes a few minutes)..."
 xcrun notarytool submit "$SUBMIT" --keychain-profile "$PROFILE" --wait --output-format json >"$OUT/notarization.json"
 STATUS="$(plutil -extract status raw "$OUT/notarization.json")"
 if [[ "$STATUS" != Accepted ]]; then
@@ -41,5 +41,5 @@ fi
 # (A bare executable can't be stapled: Gatekeeper finds its ticket online.)
 
 LUNA="$(plutil -extract lunaTranslator raw build/hooks/MacPopupHooks/manifest.json)"
-gh release create "$TAG" "$ZIP" --latest=false --title "Hooks package $VERSION" --notes "The hooks package for MacPopup's text hooks (Settings → Text Hooks → Import…), with LunaTranslator $LUNA's LunaHook."
+gh release create "$TAG" "$ZIP" --latest=false --title "Hooks package $VERSION" --notes "Hooks package for MacPopup text hooks (Settings → Text Hooks → Import…), including LunaHook from LunaTranslator $LUNA."
 echo "Released $TAG"
