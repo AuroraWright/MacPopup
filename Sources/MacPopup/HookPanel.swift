@@ -351,7 +351,7 @@ private struct HookView: View {
             // The codes inserted, kept for the game (inserted again each time it's hooked).
             ForEach(state.hookCodes, id: \.self) { code in
                 HStack {
-                    Text(code).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    Text(code).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).copyable(code)
                     Spacer()
                     Button("Remove") { hooks.send(["cmd": "removeHookCode", "code": code]) }
                         .controlSize(.small)
@@ -417,7 +417,7 @@ private struct HookView: View {
                         Text(thread.name).font(.callout.bold())
                         Text(thread.hc).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
-                    Text(thread.last).font(.callout).lineLimit(2).textSelection(.enabled)
+                    Text(thread.last).font(.callout).lineLimit(2).copyable(thread.last)
                 }
             }
             .padding(.vertical, 2)
@@ -556,5 +556,18 @@ private struct CommitNumberField: View {
 
     private static func format(_ value: Double) -> String {
         value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
+    }
+}
+
+private extension View {
+    /// Copy in the text's context menu, for a text cut to a few lines: a selectable one is drawn whole once selected,
+    /// over what's around it.
+    func copyable(_ text: String) -> some View {
+        contextMenu {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
     }
 }

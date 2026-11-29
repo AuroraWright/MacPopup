@@ -568,7 +568,9 @@ private struct FieldRow: View {
             LabeledContent {
                 HStack {
                     // The same width whatever the window, so the label's hint doesn't rewrap when another is selected.
+                    // (Not selectable, as a Form's values are: selected, it's drawn whole, over the buttons.)
                     Text(ocrWindowDescription).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.disabled)
                         .frame(width: 200, alignment: .trailing)
                         .help(ocrWindowDescription)
                     Button("Select…", action: actions.selectOCRWindow)
