@@ -112,6 +112,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // Saves a field that's still being edited.
         window?.makeFirstResponder(nil)
         window = nil
+        TextHooks.shared.forgetScriptsMessage()
     }
 
     // MARK: Actions

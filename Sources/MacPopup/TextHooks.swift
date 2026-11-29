@@ -370,6 +370,11 @@ final class TextHooks: ObservableObject {
         }
     }
 
+    /// Settings closed or another section shown: the last update's outcome isn't shown when it's back.
+    func forgetScriptsMessage() {
+        scriptsMessage = nil
+    }
+
     /// The repository's latest commit.
     private static func latestScripts() async throws -> Scripts {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(scriptsRepository)/commits/HEAD")!)

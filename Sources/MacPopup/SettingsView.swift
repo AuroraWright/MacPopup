@@ -89,6 +89,7 @@ struct SettingsDetail: View {
         .onChange(of: selection) {
             recorder.cancel()
             FontPanelTarget.shared.close()
+            TextHooks.shared.forgetScriptsMessage()
         }
     }
 }
