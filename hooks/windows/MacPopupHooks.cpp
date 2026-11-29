@@ -4,9 +4,10 @@
 // MacPopupHooks.json beside it gives the Mac's addresses and the token. It connects to the Mac helper and stays: if
 // that goes away it connects again every 2 s, keeping LunaHost and the games it's connected to (LunaHook leaves a game
 // when this helper ends). Its icon in the taskbar's notification area shows whether it's connected; right-clicking it
-// offers Start with Windows (HKCU Run, with no arguments) and Quit.
+// offers Start with Windows (HKCU Run, with --startup) and Quit.
 //
 //   MacPopupHooks.exe [--mac <address>:<port> --token <token>]
+//   MacPopupHooks.exe --startup              as opened by hand, without its notifications (started with Windows)
 //   MacPopupHooks.exe --inject <pid> <dll>   loads a DLL into a process (MacPopupHooks32.exe for 32-bit ones);
 //                                            exit code 0, or 5 when the process needs administrator rights
 //
@@ -606,8 +607,8 @@ static void setStartsWithWindows(bool on)
         return;
     if (on)
     {
-        // Started with no arguments: MacPopupHooks.json beside it says where the Mac is.
-        std::wstring command = L"\"" + directory + L"\\MacPopupHooks.exe\"";
+        // MacPopupHooks.json beside it says where the Mac is.
+        std::wstring command = L"\"" + directory + L"\\MacPopupHooks.exe\" --startup";
         RegSetValueExW(key, L"MacPopupHooks", 0, REG_SZ, (const BYTE *)command.c_str(), (DWORD)((command.size() + 1) * sizeof(wchar_t)));
     }
     else
@@ -799,6 +800,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             token = utf8(arguments[i + 1]);
     }
     startedByHand = addresses.empty();
+    // (Older Run values have no arguments: those show the notifications.)
+    bool atStartup = count == 2 && std::wstring(arguments[1]) == L"--startup";
     if (startedByHand && !readConfig(addresses, port))
     {
         MessageBoxW(nullptr, L"MacPopupHooks.json wasn\u2019t found beside MacPopupHooks.exe.\n\n"
@@ -816,6 +819,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     {
         if (startedByHand)
         {
+            if (atStartup)
+                return 0;
             MessageBoxW(nullptr, L"MacPopup Hooks is already running. Look for its icon in the taskbar\u2019s notification area (right-click it to quit).",
                         L"MacPopup Hooks", MB_ICONINFORMATION);
             return 0;
@@ -849,7 +854,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     window = CreateWindowW(L"MacPopupHooks", L"MacPopup Hooks", 0, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     updateTray(true);
-    if (startedByHand)
+    if (startedByHand && !atStartup)
     {
         // Something to see after opening it.
         tray.uFlags = NIF_INFO;
