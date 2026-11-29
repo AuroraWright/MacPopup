@@ -282,6 +282,64 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             host.pressSentenceAudioShortcut(note: (body["note"] as? NSNumber)?.int64Value)
             return nil
+        case "debugHooks":
+            // Development hook, only available together with MACPOPUP_TEST_SCRIPT: the text hooks' helper started as
+            // Select Hook… does (kept running as if its panel were open), a command sent to it, or it stopped; the
+            // reply is what TextHooks knows.
+            guard DevelopmentEnvironment["MACPOPUP_TEST_SCRIPT"] != nil else { throw AppError("Unavailable") }
+            let hooks = TextHooks.shared
+            switch body["action"] as? String {
+            case "start":
+                hooks.isPanelOpen = true
+                hooks.start(.vm(nil))
+            case "mac":
+                // For an app on this Mac (MacPopup itself unless a pid is given), as with a Mac app's window captured.
+                hooks.isPanelOpen = true
+                hooks.start(.mac((body["pid"] as? NSNumber)?.int32Value ?? getpid()))
+            case "send":
+                hooks.send(body["command"] as? [String: Any] ?? [:])
+            case "stop":
+                hooks.isPanelOpen = false
+                hooks.stop()
+            case "restart":
+                // As the panel's Try Again.
+                hooks.restart()
+            case "close":
+                // As the panel closed: the helper stops unless a game is hooked (or being hooked).
+                hooks.isPanelOpen = false
+            case "updateScripts":
+                await hooks.updateScripts()
+            case "export":
+                // Beside the data folder (the run folder).
+                try await hooks.exportWindowsHelper(to: TextHooks.dataDirectory.deletingLastPathComponent().appendingPathComponent("export.zip"))
+            default:
+                break
+            }
+            let state = hooks.state
+            var reply: [String: Any] = ["running": hooks.isRunning]
+            reply["problem"] = hooks.problem ?? NSNull()
+            reply["setup"] = state?.setup.state ?? NSNull()
+            reply["message"] = state?.setup.message ?? NSNull()
+            // The menu bar's status line, as shown.
+            reply["status"] = AppDelegate.shownHooksStatus ?? NSNull()
+            reply["manual"] = state?.setup.manual ?? NSNull()
+            reply["quit"] = state?.setup.quit ?? NSNull()
+            reply["game"] = state?.game?.state ?? NSNull()
+            reply["programs"] = state?.programs.map(\.name) ?? []
+            reply["mac"] = state?.mac.map { ["name": $0.name, "script": $0.script ?? NSNull()] as [String: Any] } ?? NSNull()
+            reply["scripts"] = state?.scripts?.map(\.file) ?? []
+            reply["approval"] = state?.game?.approval ?? NSNull()
+            reply["network"] = state?.game?.network ?? NSNull()
+            reply["mode"] = state?.game?.mode ?? NSNull()
+            let options: [[String: Any]] = state?.game?.options?.items?.map { ["id": $0.id, "value": $0.value.json] } ?? []
+            reply["options"] = options
+            reply["agentScripts"] = hooks.scripts?.commit ?? NSNull()
+            reply["scriptsMessage"] = hooks.scriptsMessage ?? NSNull()
+            reply["scriptsLoader"] = FileManager.default.fileExists(atPath: TextHooks.scriptsDirectory.appendingPathComponent("libLoader.js").path)
+            let threads: [[String: Any]] = state?.threads.map { ["key": $0.key, "order": $0.order ?? -1] } ?? []
+            reply["threads"] = threads
+            reply["hookCodes"] = state?.hookCodes ?? []
+            return reply
         case "websockets":
             host?.setConnectedWebsockets(body["connected"] as? [String] ?? [])
             return nil

@@ -16,3 +16,5 @@ evals/
 research/
 .venv
 .vscode
+# frida-core's devkit (scripts/build-hooks.sh)
+hooks/mac/Frida/

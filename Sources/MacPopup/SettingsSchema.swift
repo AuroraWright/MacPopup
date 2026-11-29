@@ -80,6 +80,13 @@ struct SettingsField: Identifiable {
         case iinaPlugin
         /// The transcripts of IINA's videos kept, with a button to clear them (not a setting).
         case iinaTranscripts
+        /// The hooks package imported, with buttons to import and remove it (not a setting; see TextHooks).
+        case hooksPackage
+        /// A button to save the Windows helper as a zip, for setting it up by hand (not a setting).
+        case hooksWindowsHelper
+        /// Agent's scripts folder: '' for those downloaded from their repository (with a button to update them), or a
+        /// folder chosen.
+        case hooksAgentScripts
     }
 
     enum ConnectionTest {
@@ -341,10 +348,32 @@ enum SettingsSchema {
                 ),
                 SettingsField(
                     "continuousReconnect", "Automatically reconnect", .checkbox,
-                    hint: "Keeps trying to reconnect if a WebSocket disconnects (always active when “Match and fix OCR with WebSocket text” is used)."
+                    hint: "Keeps trying to reconnect if a WebSocket disconnects (always active when “Match and fix OCR with incoming text” is used)."
                 ),
                 SettingsField("showConnectionErrors", "Show connection error messages", .checkbox, hint: "Shows a message when a WebSocket can’t connect, or loses its connection."),
             ]),
+            SettingsSection(
+                title: "Text Hooks", symbol: "link",
+                description: "Reads text directly from games: in a Parallels Windows VM with LunaHook or Agent scripts, and in Mac apps with Agent scripts. After choosing a captured window, use Select Hook… in the menu bar to attach to a game.",
+                fields: [
+                    SettingsField(
+                        "hooksPackage", "Hooks package", .hooksPackage,
+                        hint: "Import MacPopupHooks-<version>.zip from MacPopup’s GitHub releases."
+                    ),
+                    SettingsField(
+                        "hooksAgentScripts", "Agent scripts", .hooksAgentScripts,
+                        hint: "Scripts for hooking games with Agent, downloaded from the official repository. You can also browse for a local folder (such as Agent’s scripts directory)."
+                    ),
+                    SettingsField(
+                        "hooksManualSetup", "Manage Windows helper manually", .checkbox,
+                        hint: "Parallels Desktop Pro and Business start the Windows helper automatically; Standard requires opening it manually in Windows. When on, MacPopup doesn’t share or start the helper in Windows, even on Pro or Business: save it below and open it manually. Applies on the next Select Hook… once nothing is hooked."
+                    ),
+                    SettingsField(
+                        "hooksWindowsHelper", "Windows helper", .hooksWindowsHelper,
+                        hint: "Required for Parallels Desktop Standard or when managing the helper manually. Save the zip, extract it in Windows (Mac files appear in File Explorer under Network → Mac), and open MacPopupHooks.exe. Enable Start with Windows in its tray icon menu to keep it running. Re-save after importing a new hooks package."
+                    ),
+                ]
+            ),
             SettingsSection(title: "Floating Window", symbol: "text.alignleft", fields: [
                 SettingsField("boxOpacity", "Background opacity", .percentSlider(step: 0.05), hint: "Adjusts background opacity while keeping text fully visible."),
                 SettingsField(
@@ -469,17 +498,17 @@ enum SettingsSchema {
                         showIf: { $0["language"] as? String ?? "ja" == "ja" }
                     ),
                     SettingsField(
-                        "ocrUseWebsocket", "Match and fix OCR with WebSocket text", .checkbox,
-                        hint: "Scans when a WebSocket line arrives and replaces matching OCR text with the exact WebSocket text (also prevents duplicates in “Read text from OCR”).",
+                        "ocrUseWebsocket", "Match and fix OCR with incoming text", .checkbox,
+                        hint: "Scans when a WebSocket line arrives and replaces matching OCR text with the exact WebSocket text (also prevents duplicates in “Read text from OCR”). Also works with the built-in Text Hooks feature.",
                     ),
                     SettingsField(
-                        "ocrMatchThreshold", "Minimum WebSocket match", .number(min: 1, max: 100), unit: "%",
-                        hint: "Required similarity for OCR text to be replaced by a WebSocket line. Lower values fix heavier misreads but may match unrelated text.",
+                        "ocrMatchThreshold", "Minimum text match", .number(min: 1, max: 100), unit: "%",
+                        hint: "Required similarity for OCR text to be replaced by an incoming line. Lower values fix heavier misreads but may match unrelated text.",
                         showIf: { $0["ocrUseWebsocket"] as? Bool ?? true }
                     ),
                     SettingsField(
-                        "ocrEarlierLines", "Previous WebSocket lines to match", .number(min: 0, max: 100),
-                        hint: "For multi-line screens, also match up to this many earlier WebSocket lines (0 matches only the newest line).",
+                        "ocrEarlierLines", "Previous lines to match", .number(min: 0, max: 100),
+                        hint: "For multi-line screens, also match up to this many earlier incoming lines (0 matches only the newest line).",
                         showIf: { $0["ocrUseWebsocket"] as? Bool ?? true }
                     ),
                     SettingsField(

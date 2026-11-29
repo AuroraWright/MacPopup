@@ -1,0 +1,8 @@
+// frida-core, from Frida's devkit, which scripts/build-hooks.sh puts in hooks/mac/Frida.
+module CFrida [system] {
+    header "../../Frida/include/frida-core.h"
+    link "frida-core"
+    link "bsm"
+    link "resolv"
+    export *
+}
